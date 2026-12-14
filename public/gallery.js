@@ -23,6 +23,10 @@
 
   const MAX_STATUSES = 12;
   const MAX_STATUS_LEN = 32;
+  const MAX_PRIORITIES = 12;
+  const MAX_PRIORITY_LEN = 32;
+  const MAX_DEPARTMENTS = 12;
+  const MAX_DEPARTMENT_LEN = 32;
   const STATUS_ID_RE = /^[\w:-]+$/;
 
   /**
@@ -68,6 +72,16 @@
       out.push({ id, label, color });
     }
     return out;
+  }
+
+  /** Priority definitions — identical rules to normalizeStatuses. */
+  function normalizePriorities(raw, opts = {}) {
+    return normalizeStatuses(raw, opts);
+  }
+
+  /** Department definitions — identical rules to normalizeStatuses. */
+  function normalizeDepartments(raw, opts = {}) {
+    return normalizeStatuses(raw, opts);
   }
 
   /**
@@ -141,7 +155,7 @@
   let tmpSeq = 0;
 
   /** New card with a temporary id (the server assigns a UUID on save). */
-  function newCard({ title = '', content = '', tags = [], color, progress = null, statusId = null, now = Date.now(), id } = {}) {
+  function newCard({ title = '', content = '', tags = [], color, progress = null, statusId = null, priorityId = null, departmentId = null, now = Date.now(), id } = {}) {
     return {
       id: id || 'g:' + (++tmpSeq).toString(36) + Math.random().toString(36).slice(2, 8),
       title: String(title || '').trim(),
@@ -150,6 +164,8 @@
       color: isPaletteKey(color) ? color : PALETTE[Math.floor(Math.random() * PALETTE.length)],
       progress: clampProgress(progress),
       statusId: typeof statusId === 'string' ? statusId : null,
+      priorityId: typeof priorityId === 'string' ? priorityId : null,
+      departmentId: typeof departmentId === 'string' ? departmentId : null,
       createdAt: now,
       updatedAt: now,
     };
@@ -220,6 +236,28 @@
     return updateCard(items, id, { statusId: statusOf(statuses, statusId) ? statusId : null });
   }
 
+  /** Assign a priority to one card; an unknown priorityId clears it. */
+  function setCardPriority(items, priorities, id, priorityId) {
+    return updateCard(items, id, { priorityId: statusOf(priorities, priorityId) ? priorityId : null });
+  }
+
+  /** Clear one priority from every card that had it; returns a new array. */
+  function detachPriority(items, priorityId) {
+    return (items || []).map((c) =>
+      c.priorityId === priorityId ? { ...c, priorityId: null, updatedAt: Date.now() } : c);
+  }
+
+  /** Assign a department to one card; an unknown departmentId clears it. */
+  function setCardDepartment(items, departments, id, departmentId) {
+    return updateCard(items, id, { departmentId: statusOf(departments, departmentId) ? departmentId : null });
+  }
+
+  /** Clear one department from every card that had it; returns a new array. */
+  function detachDepartment(items, departmentId) {
+    return (items || []).map((c) =>
+      c.departmentId === departmentId ? { ...c, departmentId: null, updatedAt: Date.now() } : c);
+  }
+
   /** Patch one card (bumping updatedAt); returns a new array. */
   function updateCard(items, id, patch) {
     return (items || []).map((c) =>
@@ -279,9 +317,12 @@
 
   return {
     PALETTE, isPaletteKey, fallbackTitle, previewText, normalizeTags,
-    MAX_STATUSES, MAX_STATUS_LEN, nextColor, normalizeStatuses,
+    MAX_STATUSES, MAX_STATUS_LEN, MAX_PRIORITIES, MAX_PRIORITY_LEN,
+    MAX_DEPARTMENTS, MAX_DEPARTMENT_LEN,
+    nextColor, normalizeStatuses, normalizePriorities, normalizeDepartments,
     newCard, updateCard, setProgress, clampProgress, removeCard, reorder, moveBy,
     newStatus, statusOf, updateStatus, removeStatus, detachStatus, setCardStatus,
+    setCardPriority, detachPriority, setCardDepartment, detachDepartment,
     applySuggestion, summary,
   };
 });

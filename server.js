@@ -309,6 +309,8 @@ function historyEntry(note, kind, state = null) {
     e.gallery = {
       items: Array.isArray(s.gallery && s.gallery.items) ? s.gallery.items : [],
       statuses: Array.isArray(s.gallery && s.gallery.statuses) ? s.gallery.statuses : [],
+      priorities: Array.isArray(s.gallery && s.gallery.priorities) ? s.gallery.priorities : [],
+      departments: Array.isArray(s.gallery && s.gallery.departments) ? s.gallery.departments : [],
     };
   }
   if (Array.isArray(s.aliases) && s.aliases.length) {
@@ -1006,7 +1008,7 @@ async function handleApi(req, res, pathname) {
         return sendJson(res, 400, { error: norm.message, code: norm.code, ...(norm.index != null ? { index: norm.index } : {}) });
       }
       note.kind = gallery.GALLERY_KIND;
-      note.gallery = { items: norm.items, statuses: norm.statuses };
+      note.gallery = { items: norm.items, statuses: norm.statuses, priorities: norm.priorities, departments: norm.departments };
       note.content = norm.markdown;
     }
     db.notes.push(note);
@@ -1056,12 +1058,17 @@ async function handleApi(req, res, pathname) {
       const target = noteStruct || STRUCTURED_KINDS[body.kind] || null;
       let norm = null; // { items, markdown } when this write carries structured data
       if (target && body[target.field] != null) {
-        // A gallery write without `statuses` (the Android app) keeps the
-        // note's existing definitions; an explicit list replaces them and
-        // `statuses: []` clears. Cards keep only statusIds that resolve.
+        // A gallery write without `statuses`/`priorities`/`departments` (the
+        // Android app) keeps the note's existing definitions; an explicit
+        // list replaces them and `[]` clears. Cards keep only ids that
+        // resolve.
         const prevStatuses = target.field === gallery.GALLERY_KIND && noteStruct &&
           Array.isArray(note.gallery && note.gallery.statuses) ? note.gallery.statuses : null;
-        norm = target.normalize(body[target.field], { prevStatuses });
+        const prevPriorities = target.field === gallery.GALLERY_KIND && noteStruct &&
+          Array.isArray(note.gallery && note.gallery.priorities) ? note.gallery.priorities : null;
+        const prevDepartments = target.field === gallery.GALLERY_KIND && noteStruct &&
+          Array.isArray(note.gallery && note.gallery.departments) ? note.gallery.departments : null;
+        norm = target.normalize(body[target.field], { prevStatuses, prevPriorities, prevDepartments });
         if (!norm.ok) {
           return sendJson(res, 400, { error: norm.message, code: norm.code, ...(norm.index != null ? { index: norm.index } : {}) });
         }
@@ -1093,7 +1100,7 @@ async function handleApi(req, res, pathname) {
         // content for a structured note is ignored.
         note.kind = target.kind;
         note[target.field] = norm.statuses
-          ? { items: norm.items, statuses: norm.statuses }
+          ? { items: norm.items, statuses: norm.statuses, priorities: norm.priorities, departments: norm.departments }
           : { items: norm.items };
         note.content = norm.markdown;
         for (const k of Object.keys(STRUCTURED_KINDS)) {
@@ -1386,6 +1393,8 @@ async function handleApi(req, res, pathname) {
       note.gallery = {
         items: norm.ok ? norm.items : [],
         statuses: norm.ok ? norm.statuses : [],
+        priorities: norm.ok ? norm.priorities : [],
+        departments: norm.ok ? norm.departments : [],
       };
       note.content = norm.ok ? norm.markdown : '';
     } else {

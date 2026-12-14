@@ -72,7 +72,14 @@ browser (desktop or phone), and keep your notes private behind a login.
   colour from the palette, reorder by dragging, delete with confirmation),
   assign from the
   card's detail view, and the card itself then displays in the status's
-  colour (reverting to its own colour while no status is set). Adding a
+  colour (reverting to its own colour while no status is set). Cards can
+  also carry a **priority**: define labelled, coloured priorities in the
+  Priorities modal (reorder by dragging, delete with confirmation), assign
+  one from the detail view, and a coloured star with the priority label is
+  pinned to the card's top-left corner. A **department** works the same way
+  (Departments modal, drag to reorder, per-department colour) and shows as
+  a coloured rectangle with its label at the card's bottom-right corner.
+  Adding a
   card with an empty title or no tags asks the server to generate them with
   MiniMax (M3.1-Flash); without a key, the title falls back to the first
   words of the content.
@@ -318,7 +325,7 @@ test/                     node:test suite (npm test)
 ## Android app
 
 A native Android client lives in [`android-app/`](android-app/README.md) —
-the signed APK is `android-app/FunshareNotes-v1.32.apk`. It connects to this
+the signed APK is `android-app/FunshareNotes-v1.34.apk`. It connects to this
 server's JSON API with the same accounts and notes as the website, and its
 server address is configurable on the sign-in screen.
 

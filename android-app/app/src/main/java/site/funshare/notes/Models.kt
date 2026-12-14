@@ -84,8 +84,8 @@ data class GalleryStatus(
             color = o.optString("color").ifEmpty { "slate" },
         )
 
-        fun listFromJson(o: JSONObject?): List<GalleryStatus> {
-            val a = o?.optJSONArray("statuses") ?: return emptyList()
+        fun listFromJson(o: JSONObject?, key: String = "statuses"): List<GalleryStatus> {
+            val a = o?.optJSONArray(key) ?: return emptyList()
             return List(a.length()) { fromJson(a.optJSONObject(it) ?: return emptyList()) }
         }
 
@@ -118,6 +118,12 @@ data class GalleryCard(
      *  a defined status to survive a server save. Kept last so positional
      *  constructions pre-dating statuses keep their meaning. */
     val statusId: String? = null,
+    /** The assigned priority definition's id; null = none. Same survival
+     *  rule as statusId. */
+    val priorityId: String? = null,
+    /** The assigned department definition's id; null = none. Same survival
+     *  rule as statusId. */
+    val departmentId: String? = null,
 ) {
     companion object {
         fun fromJson(o: JSONObject): GalleryCard = GalleryCard(
@@ -131,6 +137,8 @@ data class GalleryCard(
             color = o.optString("color").ifEmpty { "slate" },
             progress = o.optInt("progress", -1).takeIf { it in 0..100 },
             statusId = if (o.isNull("statusId")) null else o.optString("statusId").ifEmpty { null },
+            priorityId = if (o.isNull("priorityId")) null else o.optString("priorityId").ifEmpty { null },
+            departmentId = if (o.isNull("departmentId")) null else o.optString("departmentId").ifEmpty { null },
             createdAt = o.optLong("createdAt"),
             updatedAt = o.optLong("updatedAt"),
         )
@@ -140,10 +148,15 @@ data class GalleryCard(
             return List(a.length()) { fromJson(a.optJSONObject(it) ?: return emptyList()) }
         }
 
-        /** The gallery payload: `{ items, statuses }` — the web client's
-         *  shape; an explicit statuses list replaces the note's definitions
+        /** The gallery payload: `{ items, statuses, priorities }` — the web
+         *  client's shape; an explicit definitions list replaces the note's
          *  on the server, so callers always send what they hold. */
-        fun listToJson(items: List<GalleryCard>, statuses: List<GalleryStatus> = emptyList()): JSONObject {
+        fun listToJson(
+            items: List<GalleryCard>,
+            statuses: List<GalleryStatus> = emptyList(),
+            priorities: List<GalleryStatus> = emptyList(),
+            departments: List<GalleryStatus> = emptyList(),
+        ): JSONObject {
             val a = JSONArray()
             items.forEach {
                 a.put(
@@ -152,10 +165,16 @@ data class GalleryCard(
                         .put("color", it.color)
                         .put("progress", it.progress ?: JSONObject.NULL)
                         .put("statusId", it.statusId ?: JSONObject.NULL)
+                        .put("priorityId", it.priorityId ?: JSONObject.NULL)
+                        .put("departmentId", it.departmentId ?: JSONObject.NULL)
                         .put("createdAt", it.createdAt).put("updatedAt", it.updatedAt),
                 )
             }
-            return JSONObject().put("items", a).put("statuses", GalleryStatus.listToJson(statuses))
+            return JSONObject()
+                .put("items", a)
+                .put("statuses", GalleryStatus.listToJson(statuses))
+                .put("priorities", GalleryStatus.listToJson(priorities))
+                .put("departments", GalleryStatus.listToJson(departments))
         }
     }
 }
@@ -182,6 +201,12 @@ data class Note(
     val gallery: List<GalleryCard>? = null,
     /** Status definitions, present only on kind == "gallery". */
     val galleryStatuses: List<GalleryStatus>? = null,
+    /** Priority definitions, present only on kind == "gallery". Same
+     *  shape as statuses — the web's normalizePriorities is identical. */
+    val galleryPriorities: List<GalleryStatus>? = null,
+    /** Department definitions, present only on kind == "gallery". Same
+     *  shape as statuses — the web's normalizeDepartments is identical. */
+    val galleryDepartments: List<GalleryStatus>? = null,
     /** Previous titles (server-managed rename aliases); citations written
      *  before a rename keep resolving through them. Never client-writable. */
     val aliases: List<String>? = null,
@@ -206,7 +231,12 @@ data class Note(
         if (kind == "gallery") {
             o.put(
                 "gallery",
-                GalleryCard.listToJson(gallery ?: emptyList(), galleryStatuses ?: emptyList()),
+                GalleryCard.listToJson(
+                    gallery ?: emptyList(),
+                    galleryStatuses ?: emptyList(),
+                    galleryPriorities ?: emptyList(),
+                    galleryDepartments ?: emptyList(),
+                ),
             )
         }
         if (!aliases.isNullOrEmpty()) o.put("aliases", JSONArray(aliases))
@@ -234,6 +264,8 @@ data class Note(
                 timeline = if (kind == "timeline") TimelineItem.listFromJson(o.optJSONObject("timeline")) else null,
                 gallery = if (kind == "gallery") GalleryCard.listFromJson(o.optJSONObject("gallery")) else null,
                 galleryStatuses = if (kind == "gallery") GalleryStatus.listFromJson(o.optJSONObject("gallery")) else null,
+                galleryPriorities = if (kind == "gallery") GalleryStatus.listFromJson(o.optJSONObject("gallery"), key = "priorities") else null,
+                galleryDepartments = if (kind == "gallery") GalleryStatus.listFromJson(o.optJSONObject("gallery"), key = "departments") else null,
                 aliases = run {
                     val a = o.optJSONArray("aliases") ?: return@run null
                     List(a.length()) { a.optString(it) }.filter { it.isNotEmpty() }.ifEmpty { null }

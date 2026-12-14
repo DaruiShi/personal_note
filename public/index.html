@@ -153,6 +153,8 @@
               <span class="g-count" id="g-count"></span>
               <span class="g-hint" id="g-hint">Drag cards to reorder</span>
               <button class="btn sm" id="g-statuses-btn" type="button">Statuses</button>
+              <button class="btn sm" id="g-priorities-btn" type="button">Priorities</button>
+              <button class="btn sm" id="g-departments-btn" type="button">Departments</button>
             </div>
             <div class="g-grid" id="g-grid" role="list" aria-label="Gallery cards"></div>
             <div class="g-detail hidden" id="g-detail">
@@ -167,6 +169,14 @@
               <div class="g-status-edit hidden" id="g-status-edit">
                 <span class="g-status-row-label">Status</span>
                 <div class="g-status-picker" id="g-status-picker" role="group" aria-label="Card status"></div>
+              </div>
+              <div class="g-status-edit hidden" id="g-priority-edit">
+                <span class="g-status-row-label">Priority</span>
+                <div class="g-status-picker" id="g-priority-picker" role="group" aria-label="Card priority"></div>
+              </div>
+              <div class="g-status-edit hidden" id="g-department-edit">
+                <span class="g-status-row-label">Department</span>
+                <div class="g-status-picker" id="g-department-picker" role="group" aria-label="Card department"></div>
               </div>
               <div class="g-progress-row" id="g-progress-row">
                 <span class="g-progress-label">Progress</span>
@@ -349,6 +359,38 @@
       </div>
       <div class="modal-actions">
         <button class="btn primary" id="g-statuses-close" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= gallery priorities modal ======================= -->
+  <div class="modal-backdrop hidden" id="g-priorities-modal">
+    <div class="modal g-statuses-modal" role="dialog" aria-modal="true">
+      <h3>Manage priorities</h3>
+      <p class="g-statuses-hint">Priorities belong to this gallery and show as a coloured star on a card&rsquo;s top-left corner. Assign one from a card&rsquo;s detail view; deleting one clears it from its cards.</p>
+      <div id="g-priorities-list" class="g-statuses-list"></div>
+      <div class="g-statuses-add">
+        <input id="g-priority-add-input" placeholder="New priority, e.g. High&hellip;" maxlength="32" autocomplete="off">
+        <button class="btn sm primary" id="g-priority-add-btn" type="button">Add</button>
+      </div>
+      <div class="modal-actions">
+        <button class="btn primary" id="g-priorities-close" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= gallery departments modal ======================= -->
+  <div class="modal-backdrop hidden" id="g-departments-modal">
+    <div class="modal g-statuses-modal" role="dialog" aria-modal="true">
+      <h3>Manage departments</h3>
+      <p class="g-statuses-hint">Departments belong to this gallery and show as a coloured rectangle on a card&rsquo;s bottom-right corner. Assign one from a card&rsquo;s detail view; deleting one clears it from its cards.</p>
+      <div id="g-departments-list" class="g-statuses-list"></div>
+      <div class="g-statuses-add">
+        <input id="g-department-add-input" placeholder="New department, e.g. Design&hellip;" maxlength="32" autocomplete="off">
+        <button class="btn sm primary" id="g-department-add-btn" type="button">Add</button>
+      </div>
+      <div class="modal-actions">
+        <button class="btn primary" id="g-departments-close" type="button">Done</button>
       </div>
     </div>
   </div>

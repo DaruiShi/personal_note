@@ -110,6 +110,12 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
     /** The gallery's user-defined card statuses (only when editIsGallery). */
     var editGalleryStatuses by mutableStateOf<List<GalleryStatus>>(emptyList())
         internal set
+    /** The gallery's user-defined card priorities (only when editIsGallery). */
+    var editGalleryPriorities by mutableStateOf<List<GalleryStatus>>(emptyList())
+        internal set
+    /** The gallery's user-defined card departments (only when editIsGallery). */
+    var editGalleryDepartments by mutableStateOf<List<GalleryStatus>>(emptyList())
+        internal set
     var editIsGallery by mutableStateOf(false)
         internal set
     var editStatus by mutableStateOf<EditStatus>(EditStatus.Idle)
@@ -631,6 +637,8 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
         editIsGallery = note?.isGallery == true
         editGallery = note?.gallery ?: emptyList()
         editGalleryStatuses = note?.galleryStatuses ?: emptyList()
+        editGalleryPriorities = note?.galleryPriorities ?: emptyList()
+        editGalleryDepartments = note?.galleryDepartments ?: emptyList()
         lastSavedSnapshot = editorSnapshot()
         editStatus = if (note == null) EditStatus.Idle else EditStatus.Saved(note.updatedAt)
         navigate(Screen.Edit)
@@ -794,6 +802,112 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
     /** Move one status delta positions in the definition order (clamped). */
     fun sMove(id: String, delta: Int) =
         sMutate { NotesGallery.moveStatus(it, id, delta) }
+
+    /* ------------------------------------------------------- priorities */
+
+    /** Define a new priority — same rules as statuses (mirror of the web). */
+    fun pAdd(label: String): GalleryStatus? {
+        val clean = NotesGallery.normalizeStatusLabel(label)
+        if (clean.isEmpty()) {
+            postMessage("Priority name is empty")
+            return null
+        }
+        if (editGalleryPriorities.any { it.label.equals(clean, ignoreCase = true) }) {
+            postMessage("Priority “$clean” already exists")
+            return null
+        }
+        if (editGalleryPriorities.size >= NotesGallery.MAX_PRIORITIES) {
+            postMessage("A gallery holds at most ${NotesGallery.MAX_PRIORITIES} priorities")
+            return null
+        }
+        val priority = NotesGallery.newPriority(clean, editGalleryPriorities)
+        editGalleryPriorities = editGalleryPriorities + priority
+        onEditorChanged()
+        return priority
+    }
+
+    /** Rename and/or recolour one priority (palette keys only). */
+    fun pUpdate(id: String, label: String? = null, color: String? = null) {
+        if (label != null) {
+            val clean = NotesGallery.normalizeStatusLabel(label)
+            if (clean.isNotEmpty() && editGalleryPriorities.any { it.id != id && it.label.equals(clean, ignoreCase = true) }) {
+                postMessage("Priority “$clean” already exists")
+                return
+            }
+        }
+        editGalleryPriorities = NotesGallery.updateStatus(editGalleryPriorities, id, label, color)
+        onEditorChanged()
+    }
+
+    /** Delete a priority definition and clear it from every card that had it. */
+    fun pDelete(id: String) {
+        gMutate { NotesGallery.detachStatus(it, id) }
+        editGalleryPriorities = NotesGallery.removeStatus(editGalleryPriorities, id)
+        onEditorChanged()
+    }
+
+    /** Move one priority delta positions in the definition order (clamped). */
+    fun pMove(id: String, delta: Int) {
+        editGalleryPriorities = NotesGallery.moveStatus(editGalleryPriorities, id, delta)
+        onEditorChanged()
+    }
+
+    /** Assign a priority to one card (null clears); unknown ids clear. */
+    fun gSetPriority(cardId: String, priorityId: String?) =
+        gMutate { NotesGallery.setCardStatus(it, editGalleryPriorities, cardId, priorityId) }
+
+    /* ------------------------------------------------------ departments */
+
+    /** Define a new department — same rules as statuses/priorities. */
+    fun dAdd(label: String): GalleryStatus? {
+        val clean = NotesGallery.normalizeStatusLabel(label)
+        if (clean.isEmpty()) {
+            postMessage("Department name is empty")
+            return null
+        }
+        if (editGalleryDepartments.any { it.label.equals(clean, ignoreCase = true) }) {
+            postMessage("Department \u201c$clean\u201d already exists")
+            return null
+        }
+        if (editGalleryDepartments.size >= NotesGallery.MAX_DEPARTMENTS) {
+            postMessage("A gallery holds at most ${NotesGallery.MAX_DEPARTMENTS} departments")
+            return null
+        }
+        val department = NotesGallery.newDepartment(clean, editGalleryDepartments)
+        editGalleryDepartments = editGalleryDepartments + department
+        onEditorChanged()
+        return department
+    }
+
+    /** Rename and/or recolour one department (palette keys only). */
+    fun dUpdate(id: String, label: String? = null, color: String? = null) {
+        if (label != null) {
+            val clean = NotesGallery.normalizeStatusLabel(label)
+            if (clean.isNotEmpty() && editGalleryDepartments.any { it.id != id && it.label.equals(clean, ignoreCase = true) }) {
+                postMessage("Department \u201c$clean\u201d already exists")
+                return
+            }
+        }
+        editGalleryDepartments = NotesGallery.updateStatus(editGalleryDepartments, id, label, color)
+        onEditorChanged()
+    }
+
+    /** Delete a department definition and clear it from every card that had it. */
+    fun dDelete(id: String) {
+        gMutate { NotesGallery.detachStatus(it, id) }
+        editGalleryDepartments = NotesGallery.removeStatus(editGalleryDepartments, id)
+        onEditorChanged()
+    }
+
+    /** Move one department delta positions in the definition order (clamped). */
+    fun dMove(id: String, delta: Int) {
+        editGalleryDepartments = NotesGallery.moveStatus(editGalleryDepartments, id, delta)
+        onEditorChanged()
+    }
+
+    /** Assign a department to one card (null clears); unknown ids clear. */
+    fun gSetDepartment(cardId: String, departmentId: String?) =
+        gMutate { NotesGallery.setCardStatus(it, editGalleryDepartments, cardId, departmentId) }
 
     /**
      * Suggest a title and/or tags for one card's content. Uses the server's
@@ -1014,6 +1128,8 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
                             editTitle, editGallery, editTags, editPinned,
                             folderId = pendingDraftFolderId ?: draft?.folderId,
                             statuses = editGalleryStatuses,
+                            priorities = editGalleryPriorities,
+departments = editGalleryDepartments,
                         )
                         editingId = created.id
                         pendingDraftFolderId = null
@@ -1027,6 +1143,8 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
                             folderId = pendingDraftFolderId ?: current?.folderId,
                             rev = current?.rev?.takeIf { it > 0 },
                             statuses = editGalleryStatuses,
+                            priorities = editGalleryPriorities,
+departments = editGalleryDepartments,
                         )
                         pendingDraftFolderId = null
                         notes = sortNotes(notes.map { if (it.id == id) updated else it })
@@ -1037,6 +1155,8 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
                     val saved = notes.firstOrNull { it.id == editingId }
                     editGallery = saved?.gallery ?: editGallery
                     editGalleryStatuses = saved?.galleryStatuses ?: editGalleryStatuses
+                    editGalleryPriorities = saved?.galleryPriorities ?: editGalleryPriorities
+                    editGalleryDepartments = saved?.galleryDepartments ?: editGalleryDepartments
                     lastSavedSnapshot = editorSnapshot()
                 } else if (editIsTimeline) {
                     if (id == "new" || id.startsWith("local:")) {
@@ -1134,6 +1254,8 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
             timeline = if (editIsTimeline) editTimeline else null,
             gallery = if (editIsGallery) editGallery else null,
             galleryStatuses = if (editIsGallery) editGalleryStatuses else null,
+                        galleryPriorities = if (editIsGallery) editGalleryPriorities else null,
+            galleryDepartments = if (editIsGallery) editGalleryDepartments else null,
         )
         editingId = id
         if (originalId == "new" && backStack.lastOrNull() == Screen.Edit) replaceTop(Screen.Edit)
@@ -1173,6 +1295,8 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
             editIsGallery = server.isGallery
             editGallery = server.gallery ?: emptyList()
             editGalleryStatuses = server.galleryStatuses ?: emptyList()
+            editGalleryPriorities = server.galleryPriorities ?: emptyList()
+            editGalleryDepartments = server.galleryDepartments ?: emptyList()
             lastSavedSnapshot = editorSnapshot()
             editStatus = EditStatus.Saved(server.updatedAt)
         }
@@ -1195,6 +1319,8 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
                         folderId = pendingDraftFolderId ?: c.server.folderId,
                         rev = c.server.rev,
                         statuses = editGalleryStatuses,
+                        priorities = editGalleryPriorities,
+departments = editGalleryDepartments,
                     )
                 } else if (editIsTimeline) {
                     api.updateTimelineNote(
@@ -1216,6 +1342,11 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
                 if (editIsGallery) {
                     editGallery = updated.gallery ?: editGallery
                     editGalleryStatuses = updated.galleryStatuses ?: editGalleryStatuses
+                }
+                if (editIsGallery) {
+                    editGallery = updated.gallery ?: editGallery
+                    editGalleryPriorities = updated.galleryPriorities ?: editGalleryPriorities
+                    editGalleryDepartments = updated.galleryDepartments ?: editGalleryDepartments
                 }
                 lastSavedSnapshot = editorSnapshot()
                 editStatus = EditStatus.Saved(System.currentTimeMillis())

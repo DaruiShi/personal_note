@@ -156,4 +156,117 @@ class GalleryStatusTest {
         assertEquals(0, note.galleryStatuses?.size)
         assertNull(note.gallery?.firstOrNull()?.statusId)
     }
+
+    /* ------------------------------------------------------ priorities */
+
+    @Test
+    fun newPriorityMirrorsStatusRules() {
+        val p = NotesGallery.newPriority("  high  ", emptyList())
+        assertTrue(p.id.startsWith("p:"))
+        assertTrue(p.id.matches(Regex("[\\w:-]+")))
+        assertEquals("high", p.label)
+        assertEquals("amber", p.color)
+        assertEquals(12, NotesGallery.MAX_PRIORITIES)
+    }
+
+    @Test
+    fun prioritiesReuseTheStatusPureFunctions() {
+        val priorities = listOf(status("p1", "High", "rose"), status("p2", "Low", "slate"))
+        assertEquals("High", NotesGallery.statusOf(priorities, "p1")?.label)
+        assertNull(NotesGallery.statusOf(priorities, "zz"))
+        assertEquals(listOf("p2", "p1"), NotesGallery.moveStatus(priorities, "p1", 1).map { it.id })
+        assertEquals(1, NotesGallery.removeStatus(priorities, "p1").size)
+        val items = listOf(card("c1", "p1"))
+        assertNull(NotesGallery.detachStatus(items, "p1")[0].statusId)
+        assertNull(NotesGallery.setCardStatus(items, priorities, "c1", "zz")[0].statusId)
+    }
+
+    @Test
+    fun galleryPayloadRoundTripsPriorities() {
+        val priorities = listOf(status("p1", "High", "rose"))
+        val items = listOf(
+            GalleryCard(id = "c1", title = "a", content = "x", priorityId = "p1"),
+            GalleryCard(id = "c2", title = "b", content = "y"),
+        )
+        val json = GalleryCard.listToJson(items, emptyList(), priorities)
+        val parsed = GalleryStatus.listFromJson(json, key = "priorities")
+        assertEquals(1, parsed.size)
+        assertEquals("High", parsed[0].label)
+        val parsedItems = GalleryCard.listFromJson(json)
+        assertEquals("p1", parsedItems[0].priorityId)
+        assertNull(parsedItems[1].priorityId)
+    }
+
+    @Test
+    fun noteJsonCarriesTheGalleryPriorities() {
+        val note = Note(
+            id = "n1", title = "Board", content = "", tags = emptyList(), pinned = false,
+            createdAt = 1, updatedAt = 2, kind = "gallery",
+            gallery = listOf(GalleryCard(id = "c1", title = "a", content = "x", priorityId = "p1")),
+            galleryPriorities = listOf(status("p1", "High", "rose")),
+        )
+        val parsed = Note.fromJson(note.toJson())
+        assertEquals("High", parsed.galleryPriorities?.firstOrNull()?.label)
+        assertEquals("rose", parsed.galleryPriorities?.firstOrNull()?.color)
+        assertEquals("p1", parsed.gallery?.firstOrNull()?.priorityId)
+    }
+
+    @Test
+    fun serverPriorityNullsParseAsNull() {
+        val card = GalleryCard.fromJson(
+            JSONObject("""{"id":"c1","title":"x","content":"y","priorityId":null,"statusId":null}"""),
+        )
+        assertNull(card.priorityId)
+        assertNull(card.statusId)
+    }
+
+    /* ----------------------------------------------------- departments */
+
+    @Test
+    fun newDepartmentMirrorsStatusRules() {
+        val d = NotesGallery.newDepartment("  ops  ", emptyList())
+        assertTrue(d.id.startsWith("d:"))
+        assertTrue(d.id.matches(Regex("[\\w:-]+")))
+        assertEquals("ops", d.label)
+        assertEquals("amber", d.color)
+        assertEquals(12, NotesGallery.MAX_DEPARTMENTS)
+    }
+
+    @Test
+    fun galleryPayloadRoundTripsDepartments() {
+        val departments = listOf(status("dep1", "Ops", "teal"))
+        val items = listOf(
+            GalleryCard(id = "c1", title = "a", content = "x", departmentId = "dep1"),
+            GalleryCard(id = "c2", title = "b", content = "y"),
+        )
+        val json = GalleryCard.listToJson(items, emptyList(), emptyList(), departments)
+        val parsed = GalleryStatus.listFromJson(json, key = "departments")
+        assertEquals(1, parsed.size)
+        assertEquals("Ops", parsed[0].label)
+        val parsedItems = GalleryCard.listFromJson(json)
+        assertEquals("dep1", parsedItems[0].departmentId)
+        assertNull(parsedItems[1].departmentId)
+    }
+
+    @Test
+    fun noteJsonCarriesTheGalleryDepartments() {
+        val note = Note(
+            id = "n1", title = "Board", content = "", tags = emptyList(), pinned = false,
+            createdAt = 1, updatedAt = 2, kind = "gallery",
+            gallery = listOf(GalleryCard(id = "c1", title = "a", content = "x", departmentId = "dep1")),
+            galleryDepartments = listOf(status("dep1", "Ops", "teal")),
+        )
+        val parsed = Note.fromJson(note.toJson())
+        assertEquals("Ops", parsed.galleryDepartments?.firstOrNull()?.label)
+        assertEquals("teal", parsed.galleryDepartments?.firstOrNull()?.color)
+        assertEquals("dep1", parsed.gallery?.firstOrNull()?.departmentId)
+    }
+
+    @Test
+    fun serverDepartmentNullsParseAsNull() {
+        val card = GalleryCard.fromJson(
+            JSONObject("""{"id":"c1","title":"x","content":"y","departmentId":null}"""),
+        )
+        assertNull(card.departmentId)
+    }
 }

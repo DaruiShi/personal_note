@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -107,11 +108,35 @@ private fun gPair(key: String): Pair<Color, Color> {
 fun GalleryEditor(vm: AppViewModel, modifier: Modifier = Modifier) {
     val cards = vm.editGallery
     var openId by remember(vm.editingKey) { mutableStateOf<String?>(null) } // null = grid, "new" = creating
-    var manageStatuses by remember(vm.editingKey) { mutableStateOf(false) }
+    var manageSheet by remember(vm.editingKey) { mutableStateOf<String?>(null) } // "statuses" | "priorities" | "departments"
 
-    // the status manager replaces the grid entirely
-    if (manageStatuses) {
-        StatusManagerPage(vm = vm, onClose = { manageStatuses = false })
+    // the definition manager replaces the grid entirely
+    manageSheet?.let { kind ->
+        LabelsManagerPage(
+            tabs = listOf(
+                LabelsTab(
+                    key = "statuses", title = "Statuses", word = "status",
+                    defs = vm.editGalleryStatuses, max = NotesGallery.MAX_STATUSES,
+                    onAdd = vm::sAdd, onUpdate = vm::sUpdate,
+                    onDelete = vm::sDelete, onMove = vm::sMove,
+                ),
+                LabelsTab(
+                    key = "priorities", title = "Priorities", word = "priority",
+                    defs = vm.editGalleryPriorities, max = NotesGallery.MAX_PRIORITIES,
+                    onAdd = vm::pAdd, onUpdate = vm::pUpdate,
+                    onDelete = vm::pDelete, onMove = vm::pMove,
+                ),
+                LabelsTab(
+                    key = "departments", title = "Departments", word = "department",
+                    defs = vm.editGalleryDepartments, max = NotesGallery.MAX_DEPARTMENTS,
+                    onAdd = vm::dAdd, onUpdate = vm::dUpdate,
+                    onDelete = vm::dDelete, onMove = vm::dMove,
+                ),
+            ),
+            selected = kind,
+            onSelect = { manageSheet = it },
+            onClose = { manageSheet = null },
+        )
         return
     }
 
@@ -129,17 +154,11 @@ fun GalleryEditor(vm: AppViewModel, modifier: Modifier = Modifier) {
                     Spacer(Modifier.size(4.dp))
                     Text("New card")
                 }
-                TextButton(onClick = { manageStatuses = true }) {
+                TextButton(onClick = { manageSheet = "statuses" }) {
                     Icon(Icons.Filled.Style, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.size(4.dp))
-                    Text("Statuses")
+                    Text("Labels")
                 }
-                val sum = NotesGallery.summary(cards)
-                Text(
-                    if (sum.total > 0) "${sum.total} cards · ${sum.colors} colours" else "",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             if (cards.isEmpty()) {
                 Text(
@@ -179,6 +198,8 @@ private fun GalleryCardView(card: GalleryCard, vm: AppViewModel, onClick: () -> 
     // an assigned status owns the card's colour; the card colour shows
     // only while no status is set (web parity)
     val status = NotesGallery.statusOf(vm.editGalleryStatuses, card.statusId)
+    val priority = NotesGallery.statusOf(vm.editGalleryPriorities, card.priorityId)
+    val department = NotesGallery.statusOf(vm.editGalleryDepartments, card.departmentId)
     val (bg, fg) = gPair(status?.color ?: card.color)
     Surface(
         color = bg,
@@ -188,10 +209,20 @@ private fun GalleryCardView(card: GalleryCard, vm: AppViewModel, onClick: () -> 
             .combinedClickable(onClick = onClick)
             .semantics {
                 contentDescription = "Card ${card.title}" +
-                    (status?.let { " (${it.label})" } ?: "")
+                    (status?.let { " (${it.label})" } ?: "") +
+                    (priority?.let { " priority ${it.label}" } ?: "") +
+                    (department?.let { " department ${it.label}" } ?: "")
             },
     ) {
-        Column(Modifier.padding(12.dp)) {
+        Box {
+            Column(
+                Modifier.padding(
+                    // make room for the corner badges
+                    top = if (priority != null) 32.dp else 12.dp,
+                    bottom = if (department != null) 30.dp else 12.dp,
+                    start = 12.dp, end = 12.dp,
+                ),
+            ) {
             Text(
                 card.title.ifBlank { "Untitled card" },
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -251,6 +282,53 @@ private fun GalleryCardView(card: GalleryCard, vm: AppViewModel, onClick: () -> 
                     }
                 }
             }
+            }
+            // the priority badge: a coloured star + label pinned to the
+            // card's top-left corner (web .g-priority-badge)
+            priority?.let { pr ->
+                val (pbg, pfg) = gPair(pr.color)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 8.dp, top = 8.dp)
+                        .background(pbg, MaterialTheme.shapes.large)
+                        .padding(start = 6.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Star,
+                        contentDescription = null,
+                        tint = pfg,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        pr.label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = pfg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            // the department badge: a coloured rectangle with the label
+            // pinned to the card's bottom-right corner (web .g-department-badge)
+            department?.let { dp ->
+                val (dbg, dfg) = gPair(dp.color)
+                Text(
+                    dp.label,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = dfg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 8.dp, bottom = 8.dp)
+                        .background(dbg, MaterialTheme.shapes.small)
+                        .border(0.5.dp, dfg.copy(alpha = 0.3f), MaterialTheme.shapes.small)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
         }
     }
 }
@@ -273,6 +351,8 @@ private fun GalleryCardDetail(
     var tagInput by remember { mutableStateOf("") }
     var progressText by remember(card?.id ?: "new") { mutableStateOf(card?.progress?.toString() ?: "") }
     var draftStatusId by remember(card?.id ?: "new") { mutableStateOf(card?.statusId) }
+    var draftPriorityId by remember(card?.id ?: "new") { mutableStateOf(card?.priorityId) }
+    var draftDepartmentId by remember(card?.id ?: "new") { mutableStateOf(card?.departmentId) }
     var busy by remember { mutableStateOf(false) }
     var deleteConfirm by remember { mutableStateOf(false) }
 
@@ -419,38 +499,43 @@ private fun GalleryCardDetail(
         /* status picker — hidden until the gallery defines a status (web parity) */
         if (vm.editGalleryStatuses.isNotEmpty()) {
             val activeStatus = if (creating) draftStatusId else card?.statusId
-            Text(
-                "Status",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 14.dp, bottom = 6.dp),
+            DefinitionPickerSection(
+                title = "Status",
+                defs = vm.editGalleryStatuses,
+                activeId = activeStatus,
+                onPick = {
+                    draftStatusId = it
+                    pushIfEditing("statusId", it)
+                },
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
-                StatusPickerChip(
-                    label = "None",
-                    color = null,
-                    active = activeStatus == null,
-                    onClick = {
-                        draftStatusId = null
-                        pushIfEditing("statusId", null)
-                    },
-                )
-                vm.editGalleryStatuses.forEach { s ->
-                    StatusPickerChip(
-                        label = s.label,
-                        color = s.color,
-                        active = s.id == activeStatus,
-                        onClick = {
-                            val next = if (s.id == activeStatus) null else s.id
-                            draftStatusId = next
-                            pushIfEditing("statusId", next)
-                        },
-                    )
-                }
-            }
+        }
+
+        /* priority picker — same shape as statuses */
+        if (vm.editGalleryPriorities.isNotEmpty()) {
+            val activePriority = if (creating) draftPriorityId else card?.priorityId
+            DefinitionPickerSection(
+                title = "Priority",
+                defs = vm.editGalleryPriorities,
+                activeId = activePriority,
+                onPick = {
+                    draftPriorityId = it
+                    pushIfEditing("priorityId", it)
+                },
+            )
+        }
+
+        /* department picker — same shape as statuses/priorities */
+        if (vm.editGalleryDepartments.isNotEmpty()) {
+            val activeDepartment = if (creating) draftDepartmentId else card?.departmentId
+            DefinitionPickerSection(
+                title = "Department",
+                defs = vm.editGalleryDepartments,
+                activeId = activeDepartment,
+                onPick = {
+                    draftDepartmentId = it
+                    pushIfEditing("departmentId", it)
+                },
+            )
         }
 
         /* colour swatches */
@@ -528,7 +613,11 @@ private fun GalleryCardDetail(
                                 tags = finalTags,
                                 color = color,
                                 progress = parseProgressInput(progressText),
-                            ).copy(statusId = draftStatusId),
+                            ).copy(
+                                statusId = draftStatusId,
+                                priorityId = draftPriorityId,
+                                departmentId = draftDepartmentId,
+                            ),
                         )
                         busy = false
                         onDone()
@@ -580,6 +669,37 @@ private fun GalleryCardDetail(
 
 /* ------------------------------------------------------------- statuses */
 
+/**
+ * One definition-picker section in the card detail: the section label and
+ * a chip row of None + every definition (the web's g-status-edit and
+ * g-priority-edit share this shape). Tapping the active chip clears it.
+ */
+@Composable
+private fun DefinitionPickerSection(
+    title: String,
+    defs: List<GalleryStatus>,
+    activeId: String?,
+    onPick: (String?) -> Unit,
+) {
+    Text(
+        title,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 14.dp, bottom = 6.dp),
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+    ) {
+        StatusPickerChip(label = "None", color = null, active = activeId == null) { onPick(null) }
+        defs.forEach { s ->
+            StatusPickerChip(label = s.label, color = s.color, active = s.id == activeId) {
+                onPick(if (s.id == activeId) null else s.id)
+            }
+        }
+    }
+}
+
 /** One assignable chip in the card detail: a dot in the status's palette
  *  colour plus its label; "None" renders without a dot. */
 @Composable
@@ -618,13 +738,35 @@ private fun StatusPickerChip(label: String, color: String?, active: Boolean, onC
 }
 
 /**
- * The status manager, as a full page in place of the grid: define, rename,
- * recolour and delete statuses. Deleting detaches the status from all its
- * cards. Renames/recolors apply on Save.
+ * Definition manager (statuses or priorities), as a full page in place of
+ * the grid: define, rename, recolour, reorder and delete. Deleting
+ * detaches the definition from all its cards. Renames/recolors apply on
+ * Save. Both kinds share one shape and one manager (web parity).
  */
+/** One manageable definition kind in the labels manager. */
+private class LabelsTab(
+    val key: String,
+    val title: String,
+    val word: String,
+    val defs: List<GalleryStatus>,
+    val max: Int,
+    val onAdd: (String) -> GalleryStatus?,
+    val onUpdate: (String, String?, String?) -> Unit,
+    val onDelete: (String) -> Unit,
+    val onMove: (String, Int) -> Unit,
+)
+
 @Composable
-private fun StatusManagerPage(vm: AppViewModel, onClose: () -> Unit) {
-    val statuses = vm.editGalleryStatuses
+private fun LabelsManagerPage(
+    tabs: List<LabelsTab>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val tab = tabs.firstOrNull { it.key == selected } ?: tabs.first()
+    val word = tab.word
+    val max = tab.max
+    val statuses = tab.defs
     var editId by remember { mutableStateOf<String?>(null) }
     var editLabel by remember { mutableStateOf("") }
     var editColor by remember { mutableStateOf("") }
@@ -643,11 +785,27 @@ private fun StatusManagerPage(vm: AppViewModel, onClose: () -> Unit) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to gallery")
             }
             Text(
-                "Statuses",
+                tab.title,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = onClose) { Text("Close") }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+        ) {
+            tabs.forEach { t ->
+                StatusPickerChip(
+                    label = t.title,
+                    color = null,
+                    active = t.key == tab.key,
+                    onClick = { onSelect(t.key) },
+                )
+            }
         }
         Column(
             Modifier
@@ -657,8 +815,8 @@ private fun StatusManagerPage(vm: AppViewModel, onClose: () -> Unit) {
         ) {
             if (statuses.isEmpty()) {
                 Text(
-                    "No statuses yet — define the stages your cards move through. " +
-                        "A card with a status shows in that status's colour.",
+                    "No ${word}s yet — define the labels your cards can carry. " +
+                        "A card's status colours it; its priority shows as a star.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 16.dp),
@@ -687,22 +845,22 @@ private fun StatusManagerPage(vm: AppViewModel, onClose: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                     )
                     IconButton(
-                        onClick = { vm.sMove(s.id, -1) },
+                        onClick = { tab.onMove(s.id, -1) },
                         enabled = index > 0,
                     ) {
                         Icon(
                             Icons.Filled.KeyboardArrowUp,
-                            contentDescription = "Move status up",
+                            contentDescription = "Move ${word} up",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     IconButton(
-                        onClick = { vm.sMove(s.id, 1) },
+                        onClick = { tab.onMove(s.id, 1) },
                         enabled = index < statuses.size - 1,
                     ) {
                         Icon(
                             Icons.Filled.KeyboardArrowDown,
-                            contentDescription = "Move status down",
+                            contentDescription = "Move ${word} down",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -715,13 +873,13 @@ private fun StatusManagerPage(vm: AppViewModel, onClose: () -> Unit) {
                             editColor = s.color
                         }
                     }) {
-                        Icon(Icons.Filled.Edit, contentDescription = "Edit status", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Filled.Edit, contentDescription = "Edit ${word}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     IconButton(onClick = {
-                        vm.sDelete(s.id)
+                        tab.onDelete(s.id)
                         if (editId == s.id) editId = null
                     }) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Delete status", tint = MaterialTheme.colorScheme.error)
+                        Icon(Icons.Filled.Delete, contentDescription = "Delete ${word}", tint = MaterialTheme.colorScheme.error)
                     }
                 }
                 if (editId == s.id) {
@@ -746,7 +904,7 @@ private fun StatusManagerPage(vm: AppViewModel, onClose: () -> Unit) {
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = {
-                                vm.sUpdate(s.id, editLabel, editColor)
+                                tab.onUpdate(s.id, editLabel, editColor)
                                 editId = null
                             }) { Text("Save") }
                             TextButton(onClick = { editId = null }) { Text("Cancel") }
@@ -759,23 +917,23 @@ private fun StatusManagerPage(vm: AppViewModel, onClose: () -> Unit) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    placeholder = { Text("New status") },
+                    placeholder = { Text("New ${word}") },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     textStyle = MaterialTheme.typography.labelMedium,
                 )
                 Spacer(Modifier.width(8.dp))
                 TextButton(
-                    enabled = name.isNotBlank() && statuses.size < NotesGallery.MAX_STATUSES,
+                    enabled = name.isNotBlank() && statuses.size < max,
                     onClick = {
-                        if (vm.sAdd(name) != null) name = ""
+                        if (tab.onAdd(name) != null) name = ""
                     },
                 ) { Text("Add") }
             }
             if (statuses.size >= NotesGallery.MAX_STATUSES) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "A gallery holds at most ${NotesGallery.MAX_STATUSES} statuses.",
+                    "A gallery holds at most $max ${word}s.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

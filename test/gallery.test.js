@@ -268,3 +268,84 @@ test('newCard keeps a statusId string, nulls junk', () => {
   assert.equal(G.newCard({ content: 'x', statusId: 7 }).statusId, null);
   assert.equal(G.newCard({ content: 'x' }).statusId, null);
 });
+
+/* ----------------------------------------------------------- priorities */
+
+test('setCardPriority / detachPriority are immutable and validate ids', () => {
+  const pr = [{ id: 'p-1', label: 'High', color: 'rose' }, { id: 'p-2', label: 'Low', color: 'teal' }];
+  const cards = [G.newCard({ content: 'x', id: 'c1' }), G.newCard({ content: 'y', id: 'c2' })];
+  let items = G.setCardPriority(cards, pr, 'c1', 'p-1');
+  assert.equal(items[0].priorityId, 'p-1');
+  assert.equal(cards[0].priorityId, null); // original untouched
+  items = G.setCardPriority(items, pr, 'c1', 'p-junk');
+  assert.equal(items[0].priorityId, null); // unknown clears
+  items = G.setCardPriority(items, pr, 'c1', 'p-2');
+  const detached = G.detachPriority(items, 'p-2');
+  assert.equal(detached[0].priorityId, null);
+  assert.equal(detached[1].priorityId, null);
+  assert.equal(items[0].priorityId, 'p-2'); // original untouched
+  // statuses and priorities are independent on the same card
+  const st = [{ id: 's-1', label: 'Doing', color: 'sky' }];
+  let both = G.setCardStatus(cards, st, 'c1', 's-1');
+  both = G.setCardPriority(both, pr, 'c1', 'p-1');
+  assert.equal(both[0].statusId, 's-1');
+  assert.equal(both[0].priorityId, 'p-1');
+});
+
+test('newCard keeps a priorityId string, nulls junk; parity of normalizePriorities', () => {
+  assert.equal(G.newCard({ content: 'x', priorityId: 'p-1' }).priorityId, 'p-1');
+  assert.equal(G.newCard({ content: 'x', priorityId: 5 }).priorityId, null);
+  assert.equal(G.newCard({ content: 'x' }).priorityId, null);
+  const sample = [
+    { id: 'p-1', label: ' High ', color: 'rose' },
+    { label: 'high' },
+    { label: 'Low' },
+  ];
+  const a = G.normalizePriorities(sample, { rand: () => 0 });
+  const b = serverGallery.normalizePriorities(sample, { rand: () => 0 });
+  // regenerated ids differ by design (browser s: ids vs server UUIDs) —
+  // compare the deterministic fields
+  assert.deepEqual(a.map((p) => [p.label, p.color]), b.map((p) => [p.label, p.color]));
+  assert.deepEqual(a.map((p) => p.id === 'p-1'), b.map((p) => p.id === 'p-1'));
+});
+
+/* --------------------------------------------------------- departments */
+
+test('setCardDepartment / detachDepartment are immutable and validate ids', () => {
+  const dep = [{ id: 'd-1', label: 'Design', color: 'violet' }, { id: 'd-2', label: 'Ops', color: 'teal' }];
+  const cards = [G.newCard({ content: 'x', id: 'c1' }), G.newCard({ content: 'y', id: 'c2' })];
+  let items = G.setCardDepartment(cards, dep, 'c1', 'd-1');
+  assert.equal(items[0].departmentId, 'd-1');
+  assert.equal(cards[0].departmentId, null); // original untouched
+  items = G.setCardDepartment(items, dep, 'c1', 'd-junk');
+  assert.equal(items[0].departmentId, null); // unknown clears
+  items = G.setCardDepartment(items, dep, 'c1', 'd-2');
+  const detached = G.detachDepartment(items, 'd-2');
+  assert.equal(detached[0].departmentId, null);
+  assert.equal(cards[0].departmentId, null); // original untouched
+  // all three label kinds coexist independently on one card
+  const st = [{ id: 's-1', label: 'Doing', color: 'sky' }];
+  const pr = [{ id: 'p-1', label: 'High', color: 'rose' }];
+  let all = G.setCardStatus(cards, st, 'c1', 's-1');
+  all = G.setCardPriority(all, pr, 'c1', 'p-1');
+  all = G.setCardDepartment(all, dep, 'c1', 'd-1');
+  assert.equal(all[0].statusId, 's-1');
+  assert.equal(all[0].priorityId, 'p-1');
+  assert.equal(all[0].departmentId, 'd-1');
+});
+
+test('newCard keeps a departmentId string, nulls junk; parity of normalizeDepartments', () => {
+  assert.equal(G.newCard({ content: 'x', departmentId: 'd-1' }).departmentId, 'd-1');
+  assert.equal(G.newCard({ content: 'x', departmentId: true }).departmentId, null);
+  assert.equal(G.newCard({ content: 'x' }).departmentId, null);
+  const sample = [
+    { id: 'd-1', label: ' Design ', color: 'violet' },
+    { label: 'design' },
+    { label: 'Ops' },
+  ];
+  const a = G.normalizeDepartments(sample, { rand: () => 0 });
+  const b = serverGallery.normalizeDepartments(sample, { rand: () => 0 });
+  // regenerated ids differ by design — compare the deterministic fields
+  assert.deepEqual(a.map((d) => [d.label, d.color]), b.map((d) => [d.label, d.color]));
+  assert.deepEqual(a.map((d) => d.id === 'd-1'), b.map((d) => d.id === 'd-1'));
+});

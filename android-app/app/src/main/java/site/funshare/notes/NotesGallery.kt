@@ -126,6 +126,12 @@ object NotesGallery {
     /** Longest allowed status label, in characters (server parity). */
     const val MAX_STATUS_LEN = 32
 
+    /** A gallery defines at most this many priorities (server parity). */
+    const val MAX_PRIORITIES = 12
+
+    /** A gallery defines at most this many departments (server parity). */
+    const val MAX_DEPARTMENTS = 12
+
     /** Whitespace-collapse, trim and cap a status label (server parity). */
     fun normalizeStatusLabel(raw: String): String =
         raw.replace(Regex("\\s+"), " ").trim().take(MAX_STATUS_LEN)
@@ -152,6 +158,33 @@ object NotesGallery {
             id = "s:$tmpSeq:${UUID.randomUUID()}",
             label = normalizeStatusLabel(label),
             color = leastUsedColor(statuses.map { it.color }),
+        )
+    }
+
+    /**
+     * New priority definition — same shape and rules as a status (the
+     * server's normalizePriorities is literally normalizeStatuses); the
+     * `p:` prefix keeps priority ids distinguishable in dumps.
+     */
+    fun newPriority(label: String, priorities: List<GalleryStatus>): GalleryStatus {
+        tmpSeq += 1
+        return GalleryStatus(
+            id = "p:$tmpSeq:${UUID.randomUUID()}",
+            label = normalizeStatusLabel(label),
+            color = leastUsedColor(priorities.map { it.color }),
+        )
+    }
+
+    /**
+     * New department definition — same shape and rules again (the web's
+     * normalizeDepartments is also normalizeStatuses); `d:` prefix.
+     */
+    fun newDepartment(label: String, departments: List<GalleryStatus>): GalleryStatus {
+        tmpSeq += 1
+        return GalleryStatus(
+            id = "d:$tmpSeq:${UUID.randomUUID()}",
+            label = normalizeStatusLabel(label),
+            color = leastUsedColor(departments.map { it.color }),
         )
     }
 
@@ -238,6 +271,8 @@ object NotesGallery {
                 color = (patch["color"] as? String)?.takeIf { c -> isPaletteKey(c) } ?: it.color,
                 progress = if (patch.containsKey("progress")) clampProgress(patch["progress"] as? Int) else it.progress,
                 statusId = if (patch.containsKey("statusId")) patch["statusId"] as? String else it.statusId,
+                priorityId = if (patch.containsKey("priorityId")) patch["priorityId"] as? String else it.priorityId,
+                departmentId = if (patch.containsKey("departmentId")) patch["departmentId"] as? String else it.departmentId,
                 updatedAt = now,
             )
         }

@@ -1507,6 +1507,54 @@ input, textarea { font: inherit; color: inherit; }
   background: var(--g-fg, var(--accent));
   flex-shrink: 0;
 }
+
+/* gallery card priorities: coloured star + label pinned to the top-left */
+.g-priority-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: calc(100% - 44px); /* keep clear of the drag grip on the right */
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  border-radius: 999px;
+  padding: 1px 8px 1px 6px;
+  background: var(--g-bg);
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  color: var(--g-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.g-priority-badge-label { overflow: hidden; text-overflow: ellipsis; }
+.g-has-priority { padding-top: 30px; } /* make room for the corner badge */
+.g-priority-star { display: inline-flex; flex-shrink: 0; }
+
+/* gallery card departments: coloured rectangle at the bottom-right */
+.g-department-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  max-width: calc(100% - 16px);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  border-radius: 4px; /* a rectangle, unlike the rounded label pills */
+  padding: 2px 8px;
+  background: var(--g-bg);
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  color: var(--g-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.g-department-badge-label { overflow: hidden; text-overflow: ellipsis; }
+.g-has-department { padding-bottom: 30px; } /* lift the bottom row off the badge */
 .g-status-edit { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .g-status-row-label { font-size: 12.5px; color: var(--muted); flex-shrink: 0; }
 .g-status-picker { display: flex; flex-wrap: wrap; gap: 6px; }

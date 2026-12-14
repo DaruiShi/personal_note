@@ -621,3 +621,220 @@ test('statuses: definition order survives saves and reordering', async () => {
     await server.stop();
   }
 });
+
+/* ------------------------------------------------------------ priorities */
+
+test('priorities: defined on the note, assigned to cards, mirrored', async () => {
+  const server = await startServer();
+  try {
+    const cookie = await register(server.base, 'gprio');
+    const { data: { note } } = await req(server.base, cookie, 'POST', '/api/notes', {
+      title: 'board', kind: 'gallery',
+      gallery: {
+        statuses: [{ id: 's-1', label: 'Doing', color: 'sky' }],
+        priorities: [
+          { id: 'p-high', label: 'High', color: 'rose' },
+          { label: '  low  ' },                     // trimmed, id generated, colour least-used
+          { label: 'HIGH' },                        // duplicate label dropped
+          'junk', { label: '' },                    // skipped silently
+        ],
+        items: [
+          card('One.', { title: 'A', statusId: 's-1', priorityId: 'p-high' }),
+          card('Two.', { title: 'B', priorityId: 'p-unknown' }), // dangling -> null
+        ],
+      },
+      tags: [], pinned: false,
+    });
+    assert.equal(note.gallery.priorities.length, 2);
+    assert.deepEqual(note.gallery.priorities[0], { id: 'p-high', label: 'High', color: 'rose' });
+    assert.equal(note.gallery.priorities[1].label, 'low');
+    assert.match(note.gallery.priorities[1].id, /^[\w:-]+$/);
+    assert.deepEqual(note.gallery.items.map((c) => c.priorityId), ['p-high', null]);
+    // the mirror: Priority line precedes Status on the same card
+    assert.ok(note.content.includes('## A\n\nOne.\n\nPriority: High\n\nStatus: Doing'), note.content);
+    assert.ok(!note.content.includes('## B\n\nTwo.\n\nPriority'));
+
+    // a write WITHOUT priorities keeps the definitions; with [] clears
+    const keep = await req(server.base, cookie, 'PUT', `/api/notes/${note.id}`, {
+      title: 'board', kind: 'gallery', rev: note.rev,
+      gallery: { items: [{ ...note.gallery.items[0], priorityId: 'p-high' }] },
+      tags: [], pinned: false,
+    });
+    assert.equal(keep.status, 200);
+    assert.equal(keep.data.note.gallery.priorities.length, 2);
+    assert.equal(keep.data.note.gallery.items[0].priorityId, 'p-high');
+    const clear = await req(server.base, cookie, 'PUT', `/api/notes/${note.id}`, {
+      title: 'board', kind: 'gallery', rev: keep.data.note.rev,
+      gallery: { priorities: [], items: keep.data.note.gallery.items },
+      tags: [], pinned: false,
+    });
+    assert.equal(clear.status, 200);
+    assert.deepEqual(clear.data.note.gallery.priorities, []);
+    assert.equal(clear.data.note.gallery.items[0].priorityId, null);
+    assert.ok(!clear.data.note.content.includes('Priority:'));
+  } finally {
+    await server.stop();
+  }
+});
+
+test('priorities: history snapshots and restore bring definitions back', async () => {
+  const server = await startServer();
+  try {
+    const cookie = await register(server.base, 'gphist');
+    const { data: { note } } = await req(server.base, cookie, 'POST', '/api/notes', {
+      title: 'hp', kind: 'gallery',
+      gallery: {
+        priorities: [{ id: 'p-1', label: 'High', color: 'rose' }],
+        items: [card('one', { title: 'A', priorityId: 'p-1' })],
+      },
+      tags: [], pinned: false,
+    });
+    const second = await req(server.base, cookie, 'PUT', `/api/notes/${note.id}`, {
+      title: 'hp', kind: 'gallery', rev: note.rev,
+      gallery: { priorities: [], items: [card('one', { title: 'A' })] },
+      tags: [], pinned: false,
+    });
+    assert.equal(second.status, 200);
+    const h = await req(server.base, cookie, 'GET', `/api/notes/${note.id}/history/${note.rev}`);
+    assert.deepEqual(h.data.revision.gallery.priorities, [{ id: 'p-1', label: 'High', color: 'rose' }]);
+    const restore = await req(server.base, cookie, 'POST',
+      `/api/notes/${note.id}/history/${note.rev}/restore`, { rev: second.data.note.rev });
+    assert.equal(restore.status, 200);
+    assert.deepEqual(restore.data.note.gallery.priorities, [{ id: 'p-1', label: 'High', color: 'rose' }]);
+    assert.equal(restore.data.note.gallery.items[0].priorityId, 'p-1');
+    assert.equal(restore.data.note.content, '## A\n\none\n\nPriority: High');
+  } finally {
+    await server.stop();
+  }
+});
+
+test('lib/gallery unit: normalizePriorities matches normalizeStatuses rules', () => {
+  const r = gl.normalizePriorities([
+    { id: 'p-keep', label: ' High ', color: 'rose' },
+    { label: 'high' },
+    { label: 'Low' },
+    null, { label: '  ' },
+  ], { rand: () => 0 });
+  assert.equal(r.length, 2);
+  assert.deepEqual(r.map((p) => p.label), ['High', 'Low']);
+  assert.equal(r[0].id, 'p-keep');
+  assert.equal(r[0].color, 'rose');
+  // independent of statuses
+  const both = gl.normalizeGallery({
+    statuses: [{ id: 's-1', label: 'S' }],
+    priorities: [{ id: 'p-1', label: 'P' }],
+    items: [],
+  });
+  assert.deepEqual(both.statuses.map((s) => s.id), ['s-1']);
+  assert.deepEqual(both.priorities.map((p) => p.id), ['p-1']);
+});
+
+/* ---------------------------------------------------------- departments */
+
+test('departments: defined on the note, assigned to cards, mirrored', async () => {
+  const server = await startServer();
+  try {
+    const cookie = await register(server.base, 'gdept');
+    const { data: { note } } = await req(server.base, cookie, 'POST', '/api/notes', {
+      title: 'board', kind: 'gallery',
+      gallery: {
+        statuses: [{ id: 's-1', label: 'Doing', color: 'sky' }],
+        priorities: [{ id: 'p-1', label: 'High', color: 'rose' }],
+        departments: [
+          { id: 'd-design', label: 'Design', color: 'violet' },
+          { label: '  ops  ' },                 // trimmed, id generated
+          { label: 'OPS' },                     // duplicate dropped
+          42, { label: '' },                    // skipped silently
+        ],
+        items: [
+          card('One.', { title: 'A', statusId: 's-1', priorityId: 'p-1', departmentId: 'd-design' }),
+          card('Two.', { title: 'B', departmentId: 'd-junk' }), // dangling -> null
+        ],
+      },
+      tags: [], pinned: false,
+    });
+    assert.equal(note.gallery.departments.length, 2);
+    assert.deepEqual(note.gallery.departments[0], { id: 'd-design', label: 'Design', color: 'violet' });
+    assert.equal(note.gallery.departments[1].label, 'ops');
+    assert.deepEqual(note.gallery.items.map((c) => c.departmentId), ['d-design', null]);
+    // mirror: Priority, Status, Department in order on the same card
+    assert.ok(note.content.includes(
+      '## A\n\nOne.\n\nPriority: High\n\nStatus: Doing\n\nDepartment: Design'), note.content);
+    assert.ok(!note.content.includes('## B\n\nTwo.\n\nDepartment'));
+
+    // a write WITHOUT departments keeps them; [] clears
+    const keep = await req(server.base, cookie, 'PUT', `/api/notes/${note.id}`, {
+      title: 'board', kind: 'gallery', rev: note.rev,
+      gallery: { items: [{ ...note.gallery.items[0], departmentId: 'd-design' }] },
+      tags: [], pinned: false,
+    });
+    assert.equal(keep.status, 200);
+    assert.equal(keep.data.note.gallery.departments.length, 2);
+    assert.equal(keep.data.note.gallery.items[0].departmentId, 'd-design');
+    const clear = await req(server.base, cookie, 'PUT', `/api/notes/${note.id}`, {
+      title: 'board', kind: 'gallery', rev: keep.data.note.rev,
+      gallery: { departments: [], items: keep.data.note.gallery.items },
+      tags: [], pinned: false,
+    });
+    assert.equal(clear.status, 200);
+    assert.deepEqual(clear.data.note.gallery.departments, []);
+    assert.equal(clear.data.note.gallery.items[0].departmentId, null);
+    assert.ok(!clear.data.note.content.includes('Department:'));
+  } finally {
+    await server.stop();
+  }
+});
+
+test('departments: history snapshots and restore bring definitions back', async () => {
+  const server = await startServer();
+  try {
+    const cookie = await register(server.base, 'gdhist');
+    const { data: { note } } = await req(server.base, cookie, 'POST', '/api/notes', {
+      title: 'hd', kind: 'gallery',
+      gallery: {
+        departments: [{ id: 'd-1', label: 'Design', color: 'teal' }],
+        items: [card('one', { title: 'A', departmentId: 'd-1' })],
+      },
+      tags: [], pinned: false,
+    });
+    const second = await req(server.base, cookie, 'PUT', `/api/notes/${note.id}`, {
+      title: 'hd', kind: 'gallery', rev: note.rev,
+      gallery: { departments: [], items: [card('one', { title: 'A' })] },
+      tags: [], pinned: false,
+    });
+    assert.equal(second.status, 200);
+    const h = await req(server.base, cookie, 'GET', `/api/notes/${note.id}/history/${note.rev}`);
+    assert.deepEqual(h.data.revision.gallery.departments, [{ id: 'd-1', label: 'Design', color: 'teal' }]);
+    const restore = await req(server.base, cookie, 'POST',
+      `/api/notes/${note.id}/history/${note.rev}/restore`, { rev: second.data.note.rev });
+    assert.equal(restore.status, 200);
+    assert.deepEqual(restore.data.note.gallery.departments, [{ id: 'd-1', label: 'Design', color: 'teal' }]);
+    assert.equal(restore.data.note.gallery.items[0].departmentId, 'd-1');
+    assert.equal(restore.data.note.content, '## A\n\none\n\nDepartment: Design');
+  } finally {
+    await server.stop();
+  }
+});
+
+test('lib/gallery unit: normalizeDepartments matches normalizeStatuses rules', () => {
+  const r = gl.normalizeDepartments([
+    { id: 'd-keep', label: ' Design ', color: 'violet' },
+    { label: 'design' },
+    { label: 'Ops' },
+    null, { label: '  ' },
+  ], { rand: () => 0 });
+  assert.equal(r.length, 2);
+  assert.deepEqual(r.map((d) => d.label), ['Design', 'Ops']);
+  assert.equal(r[0].id, 'd-keep');
+  assert.equal(r[0].color, 'violet');
+  // all three definition lists coexist independently
+  const all = gl.normalizeGallery({
+    statuses: [{ id: 's-1', label: 'S' }],
+    priorities: [{ id: 'p-1', label: 'P' }],
+    departments: [{ id: 'd-1', label: 'D' }],
+    items: [],
+  });
+  assert.deepEqual(all.statuses.map((s) => s.id), ['s-1']);
+  assert.deepEqual(all.priorities.map((p) => p.id), ['p-1']);
+  assert.deepEqual(all.departments.map((d) => d.id), ['d-1']);
+});

@@ -29,6 +29,7 @@
     folder: (s = 15) => svg(`<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>`, s),
     edit: (s = 13) => svg(`<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>`, s),
     grip: (s = 12) => svg(`<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/><circle cx="19" cy="5" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="19" cy="19" r="1"/><circle cx="5" cy="5" r="1"/><circle cx="5" cy="12" r="1"/><circle cx="5" cy="19" r="1"/>`, s),
+    star: (s = 12) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
     menu: (s = 19) => svg(`<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>`, s),
     trash: (s = 17) => svg(`<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>`, s),
     x: (s = 14) => svg(`<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>`, s),
@@ -493,6 +494,8 @@
     gDraftTags: [],    // tags typed while creating (no card exists yet)
     gDraftProgress: null, // progress chosen while creating, null = none
     gDraftStatusId: null, // status chosen while creating, null = none
+    gDraftPriorityId: null, // priority chosen while creating, null = none
+    gDraftDepartmentId: null, // department chosen while creating, null = none
     gBusy: false,      // an Add with AI suggestion is in flight
     citeSel: 0,        // highlighted row in the autocomplete / picker
     citeQuery: '',     // the current [[ query being typed
@@ -545,9 +548,17 @@
     gProgressFill: $('g-progress-fill'), gProgressInput: $('g-progress-input'),
     gProgressClear: $('g-progress-clear'),
     gStatusEdit: $('g-status-edit'), gStatusPicker: $('g-status-picker'),
+    gPriorityEdit: $('g-priority-edit'), gPriorityPicker: $('g-priority-picker'),
     gStatusesBtn: $('g-statuses-btn'), gStatusesModal: $('g-statuses-modal'),
     gStatusesList: $('g-statuses-list'), gStatusAddInput: $('g-status-add-input'),
     gStatusAddBtn: $('g-status-add-btn'), gStatusesClose: $('g-statuses-close'),
+    gPrioritiesBtn: $('g-priorities-btn'), gPrioritiesModal: $('g-priorities-modal'),
+    gPrioritiesList: $('g-priorities-list'), gPriorityAddInput: $('g-priority-add-input'),
+    gPriorityAddBtn: $('g-priority-add-btn'), gPrioritiesClose: $('g-priorities-close'),
+    gDepartmentEdit: $('g-department-edit'), gDepartmentPicker: $('g-department-picker'),
+    gDepartmentsBtn: $('g-departments-btn'), gDepartmentsModal: $('g-departments-modal'),
+    gDepartmentsList: $('g-departments-list'), gDepartmentAddInput: $('g-department-add-input'),
+    gDepartmentAddBtn: $('g-department-add-btn'), gDepartmentsClose: $('g-departments-close'),
     gColors: $('g-colors'), gMoveLeft: $('g-move-left'), gMoveRight: $('g-move-right'),
     gAdd: $('g-add'), gLive: $('g-live'),
     citeSuggest: $('cite-suggest'), citeModal: $('cite-modal'),
@@ -1306,10 +1317,14 @@
                 kind: note.kind,
                 [struct.field]: {
                   items: note[struct.field] && note[struct.field].items || [],
-                  // statuses are part of a gallery's payload; the server
-                  // keeps the stored list when a client omits the field
+                  // statuses/priorities are part of a gallery's payload; the
+                  // server keeps the stored list when a client omits a field
                   ...(note.kind === 'gallery'
-                    ? { statuses: (note.gallery && note.gallery.statuses) || [] }
+                    ? {
+                        statuses: (note.gallery && note.gallery.statuses) || [],
+                        priorities: (note.gallery && note.gallery.priorities) || [],
+                        departments: (note.gallery && note.gallery.departments) || [],
+                      }
                     : {}),
                 },
               }
@@ -3132,6 +3147,71 @@
 
   const gItems = (note) => ((note || current()).gallery && (note || current()).gallery.items) || [];
   const gStatuses = (note) => ((note || current()).gallery && (note || current()).gallery.statuses) || [];
+  const gPriorities = (note) => ((note || current()).gallery && (note || current()).gallery.priorities) || [];
+  const gDepartments = (note) => ((note || current()).gallery && (note || current()).gallery.departments) || [];
+
+  /* Statuses, priorities and departments share one definition shape
+     ({ id, label, colour }) and one set of UI rules; everything
+     label-related is driven by this table. */
+  const G_LABELS = {
+    statuses: {
+      field: 'statusId',
+      draftKey: 'gDraftStatusId',
+      defs: gStatuses,
+      max: () => NotesGallery.MAX_STATUSES,
+      len: () => NotesGallery.MAX_STATUS_LEN,
+      word: 'status',
+      btn: ui.gStatusesBtn,
+      listEl: ui.gStatusesList,
+      modal: ui.gStatusesModal,
+      addInput: ui.gStatusAddInput,
+      addBtn: ui.gStatusAddBtn,
+      closeBtn: ui.gStatusesClose,
+      wrapEl: ui.gStatusEdit,
+      pickerEl: ui.gStatusPicker,
+      detach: (items, id) => NotesGallery.detachStatus(items, id),
+      setOnCard: (items, defs, cardId, id) => NotesGallery.setCardStatus(items, defs, cardId, id),
+      emptyHint: 'No statuses yet — add one below, then assign it from a card\u2019s detail view.',
+    },
+    priorities: {
+      field: 'priorityId',
+      draftKey: 'gDraftPriorityId',
+      defs: gPriorities,
+      max: () => NotesGallery.MAX_PRIORITIES,
+      len: () => NotesGallery.MAX_PRIORITY_LEN,
+      word: 'priority',
+      btn: ui.gPrioritiesBtn,
+      listEl: ui.gPrioritiesList,
+      modal: ui.gPrioritiesModal,
+      addInput: ui.gPriorityAddInput,
+      addBtn: ui.gPriorityAddBtn,
+      closeBtn: ui.gPrioritiesClose,
+      wrapEl: ui.gPriorityEdit,
+      pickerEl: ui.gPriorityPicker,
+      detach: (items, id) => NotesGallery.detachPriority(items, id),
+      setOnCard: (items, defs, cardId, id) => NotesGallery.setCardPriority(items, defs, cardId, id),
+      emptyHint: 'No priorities yet — add one below, then assign it from a card\u2019s detail view.',
+    },
+    departments: {
+      field: 'departmentId',
+      draftKey: 'gDraftDepartmentId',
+      defs: gDepartments,
+      max: () => NotesGallery.MAX_DEPARTMENTS,
+      len: () => NotesGallery.MAX_DEPARTMENT_LEN,
+      word: 'department',
+      btn: ui.gDepartmentsBtn,
+      listEl: ui.gDepartmentsList,
+      modal: ui.gDepartmentsModal,
+      addInput: ui.gDepartmentAddInput,
+      addBtn: ui.gDepartmentAddBtn,
+      closeBtn: ui.gDepartmentsClose,
+      wrapEl: ui.gDepartmentEdit,
+      pickerEl: ui.gDepartmentPicker,
+      detach: (items, id) => NotesGallery.detachDepartment(items, id),
+      setOnCard: (items, defs, cardId, id) => NotesGallery.setCardDepartment(items, defs, cardId, id),
+      emptyHint: 'No departments yet — add one below, then assign it from a card\u2019s detail view.',
+    },
+  };
 
   function gAnnounce(msg) {
     if (ui.gLive) ui.gLive.textContent = msg;
@@ -3160,19 +3240,45 @@
       ui.gGrid.append(empty);
       return;
     }
-    for (const c of items) ui.gGrid.append(gCardEl(c, gStatuses()));
+    for (const c of items) ui.gGrid.append(gCardEl(c, gStatuses(), gPriorities(), gDepartments()));
   }
 
-  function gCardEl(c, statuses) {
+  function gCardEl(c, statuses, priorities, departments) {
     const st = NotesGallery.statusOf(statuses, c.statusId);
-    const card = el('button', 'g-card');
+    const pr = NotesGallery.statusOf(priorities, c.priorityId);
+    const dep = NotesGallery.statusOf(departments, c.departmentId);
+    const card = el('button', 'g-card'
+      + (pr ? ' g-has-priority' : '') + (dep ? ' g-has-department' : ''));
     card.type = 'button';
     card.dataset.id = c.id;
     // an assigned status owns the card's colour; the card colour shows only
     // while no status is set
     card.dataset.color = st ? st.color : c.color;
     card.setAttribute('role', 'listitem');
-    card.setAttribute('aria-label', `${c.title || 'Untitled card'}${st ? ` (${st.label})` : ''}`);
+    card.setAttribute('aria-label',
+      `${c.title || 'Untitled card'}`
+      + `${pr ? ` (${pr.label} priority)` : ''}`
+      + `${st ? ` (${st.label})` : ''}`
+      + `${dep ? ` (${dep.label} department)` : ''}`);
+    if (pr) {
+      // priority badge: a coloured star + label pinned to the card's top-left
+      const badge = el('span', 'g-priority-badge');
+      badge.dataset.color = pr.color;
+      badge.title = `Priority: ${pr.label}`;
+      const star = el('span', 'g-priority-star');
+      star.innerHTML = ICONS.star(11);
+      star.setAttribute('aria-hidden', 'true');
+      badge.append(star, el('span', 'g-priority-badge-label', pr.label));
+      card.append(badge);
+    }
+    if (dep) {
+      // department badge: a coloured rectangle pinned to the bottom-right
+      const badge = el('span', 'g-department-badge');
+      badge.dataset.color = dep.color;
+      badge.title = `Department: ${dep.label}`;
+      badge.append(el('span', 'g-department-badge-label', dep.label));
+      card.append(badge);
+    }
     card.append(el('div', 'g-card-title', c.title || 'Untitled card'));
     card.append(el('div', 'g-card-preview', NotesGallery.previewText(c.content)));
     if (c.progress != null) {
@@ -3233,25 +3339,27 @@
   function gMutate(fn) {
     const note = current();
     if (!note || note.kind !== 'gallery') return;
-    note.gallery = { statuses: gStatuses(note), items: fn(gItems(note)) };
+    note.gallery = { ...note.gallery, items: fn(gItems(note)) };
     renderGallery();
     scheduleSave();
     updateWordCount();
   }
 
   /**
-   * Mutate the gallery's status definitions (optionally detaching a deleted
-   * status from its cards), re-render, save. opts.relist refreshes the
-   * manage-modal list — renames skip it so the edited input keeps focus.
+   * Mutate one label-definition list ('statuses' | 'priorities'), optionally
+   * detaching a deleted definition from its cards, re-render, save.
+   * opts.relist refreshes that manage-modal list — renames skip it so the
+   * edited input keeps focus.
    */
-  function gMutateStatuses(fn, opts = {}) {
+  function gMutateDefs(kind, fn, opts = {}) {
     const note = current();
     if (!note || note.kind !== 'gallery') return;
+    const cfg = G_LABELS[kind];
     let items = gItems(note);
-    if (opts.detach != null) items = NotesGallery.detachStatus(items, opts.detach);
-    note.gallery = { items, statuses: fn(gStatuses(note)) };
+    if (opts.detach != null) items = cfg.detach(items, opts.detach);
+    note.gallery = { ...note.gallery, items, [kind]: fn(cfg.defs(note)) };
     renderGallery();
-    if (opts.relist) renderGStatusesList();
+    if (opts.relist) renderGLabelsList(kind);
     scheduleSave();
     updateWordCount();
   }
@@ -3264,7 +3372,7 @@
     if (!card) return;
     const moved = NotesGallery.moveBy(items, id, delta);
     const idx = moved.findIndex((c) => c.id === id);
-    note.gallery = { statuses: gStatuses(note), items: moved };
+    note.gallery = { ...note.gallery, items: moved };
     renderGallery();
     scheduleSave();
     gAnnounce(`Moved “${card.title || 'Untitled card'}” to position ${idx + 1} of ${moved.length}`);
@@ -3294,79 +3402,88 @@
     renderGalleryColors(card ? card.color : NotesGallery.PALETTE[Math.floor(Math.random() * 12)]);
     ui.gColors.title = card && card.statusId ? 'Shown while the card has no status' : '';
     renderGalleryProgress(card);
-    renderGalleryStatusPicker(card);
+    renderGalleryLabelPicker('statuses', card);
+    renderGalleryLabelPicker('priorities', card);
+    renderGalleryLabelPicker('departments', card);
     if (creating && !keepText) ui.gContent.focus();
   }
 
-  /* The detail status picker: one chip per defined status plus None; hidden
-     entirely until the gallery defines at least one status (the manage
-     modal in the toolbar creates them). */
-  function renderGalleryStatusPicker(card) {
-    const statuses = gStatuses();
-    const active = card ? card.statusId : state.gDraftStatusId;
-    ui.gStatusEdit.classList.toggle('hidden', statuses.length === 0);
-    ui.gStatusPicker.innerHTML = '';
-    const mkOpt = (label, status, isActive) => {
+  /* The detail label pickers (statuses + priorities): one chip per defined
+     entry plus None; hidden entirely until the gallery defines at least one
+     (the manage modals in the toolbar create them). */
+  function renderGalleryLabelPicker(kind, card) {
+    const cfg = G_LABELS[kind];
+    const defs = cfg.defs();
+    const active = card ? card[cfg.field] : state[cfg.draftKey];
+    cfg.wrapEl.classList.toggle('hidden', defs.length === 0);
+    cfg.pickerEl.innerHTML = '';
+    const mkOpt = (label, def, isActive) => {
       const opt = el('button', 'g-status-opt' + (isActive ? ' active' : ''));
       opt.type = 'button';
       opt.setAttribute('aria-pressed', String(isActive));
-      if (status) {
+      if (def) {
         const dot = el('span', 'g-status-dot');
-        dot.dataset.color = status.color;
+        dot.dataset.color = def.color;
         opt.append(dot);
         opt.append(el('span', 'g-status-opt-label', label));
         opt.title = label;
       } else {
         opt.textContent = label;
       }
-      opt.addEventListener('click', () => gApplyStatus(status ? status.id : null));
+      opt.addEventListener('click', () => gApplyDef(kind, def ? def.id : null));
       return opt;
     };
-    ui.gStatusPicker.append(mkOpt('None', null, !active));
-    for (const s of statuses) ui.gStatusPicker.append(mkOpt(s.label, s, s.id === active));
+    cfg.pickerEl.append(mkOpt('None', null, !active));
+    for (const d of defs) cfg.pickerEl.append(mkOpt(d.label, d, d.id === active));
   }
 
-  // A status pick lands on the open card, or on the draft while creating.
-  function gApplyStatus(statusId) {
+  function renderGalleryStatusPicker(card) { renderGalleryLabelPicker('statuses', card); }
+
+  // A label pick lands on the open card, or on the draft while creating.
+  function gApplyDef(kind, id) {
+    const cfg = G_LABELS[kind];
+    const word = cfg.word[0].toUpperCase() + cfg.word.slice(1);
     const card = gFind(state.gDetailId);
     if (card) {
-      if (statusId !== card.statusId) {
-        gMutate((items) => NotesGallery.setCardStatus(items, gStatuses(), card.id, statusId));
-        const st = NotesGallery.statusOf(gStatuses(), statusId);
-        gAnnounce(st ? `Status set to ${st.label}` : 'Status cleared');
+      if (id !== card[cfg.field]) {
+        gMutate((items) => cfg.setOnCard(items, cfg.defs(), card.id, id));
+        const d = NotesGallery.statusOf(cfg.defs(), id);
+        gAnnounce(d ? `${word} set to ${d.label}` : `${word} cleared`);
       }
     } else {
-      state.gDraftStatusId = statusId;
-      renderGalleryStatusPicker(null);
+      state[cfg.draftKey] = id;
+      renderGalleryLabelPicker(kind, null);
     }
   }
 
-  /* ---------- manage statuses modal ---------- */
+  /* ---------- manage label modals (statuses + priorities) ---------- */
 
-  function openGStatuses() {
+  function openGLabels(kind) {
     const note = current();
     if (!note || note.kind !== 'gallery') return;
-    renderGStatusesList();
-    ui.gStatusAddInput.value = '';
-    ui.gStatusesModal.classList.remove('hidden');
-    ui.gStatusAddInput.focus();
+    const cfg = G_LABELS[kind];
+    renderGLabelsList(kind);
+    cfg.addInput.value = '';
+    cfg.modal.classList.remove('hidden');
+    cfg.addInput.focus();
   }
 
-  function closeGStatuses() {
-    ui.gStatusesModal.classList.add('hidden');
+  function closeGLabels(kind) {
+    G_LABELS[kind].modal.classList.add('hidden');
     renderGallery(); // pickers/chips may have changed behind the modal
   }
 
-  function renderGStatusesList() {
-    const statuses = gStatuses();
+  function renderGLabelsList(kind) {
+    const cfg = G_LABELS[kind];
+    const defs = cfg.defs();
     const items = gItems();
-    ui.gStatusesList.innerHTML = '';
-    if (!statuses.length) {
-      ui.gStatusesList.append(el('div', 'g-statuses-empty',
-        'No statuses yet — add one below, then assign it from a card\u2019s detail view.'));
+    const listEl = cfg.listEl;
+    listEl.innerHTML = '';
+    if (!defs.length) {
+      listEl.append(el('div', 'g-statuses-empty', cfg.emptyHint));
       return;
     }
-    for (const s of statuses) {
+    for (const s of defs) {
       const entry = el('div', 'g-status-entry');
       entry.dataset.id = s.id; // the drag handlers resolve rows by the entry
       const row = el('div', 'g-status-row');
@@ -3393,16 +3510,16 @@
         opt.setAttribute('aria-label', `Colour: ${key}`);
         opt.setAttribute('aria-pressed', String(key === s.color));
         opt.addEventListener('click', () => {
-          gMutateStatuses((list) => NotesGallery.updateStatus(list, s.id, { color: key }),
+          gMutateDefs(kind, (list) => NotesGallery.updateStatus(list, s.id, { color: key }),
             { relist: true });
         });
         palette.append(opt);
       }
       sw.addEventListener('click', () => {
         const willOpen = palette.classList.contains('hidden');
-        ui.gStatusesList.querySelectorAll('.g-status-palette:not(.hidden)')
+        listEl.querySelectorAll('.g-status-palette:not(.hidden)')
           .forEach((p) => p.classList.add('hidden'));
-        ui.gStatusesList.querySelectorAll('.g-status-swatch[aria-expanded="true"]')
+        listEl.querySelectorAll('.g-status-swatch[aria-expanded="true"]')
           .forEach((b) => b.setAttribute('aria-expanded', 'false'));
         palette.classList.toggle('hidden', !willOpen);
         sw.setAttribute('aria-expanded', String(willOpen));
@@ -3410,17 +3527,17 @@
       const label = el('input', 'g-status-label');
       label.type = 'text';
       label.value = s.label;
-      label.maxLength = NotesGallery.MAX_STATUS_LEN;
-      label.setAttribute('aria-label', `Rename status ${s.label}`);
+      label.maxLength = cfg.len();
+      label.setAttribute('aria-label', `Rename ${cfg.word} ${s.label}`);
       // commit on blur (covers Enter, Tab, and clicking away; `change` is
       // unreliable across browsers when blur is programmatic)
       label.addEventListener('blur', () => {
-        const v = label.value.replace(/\s+/g, ' ').trim().slice(0, NotesGallery.MAX_STATUS_LEN);
+        const v = label.value.replace(/\s+/g, ' ').trim().slice(0, cfg.len());
         if (!v || v === s.label) {
-          if (label.value !== s.label) renderGStatusesList(); // revert the visible edit
+          if (label.value !== s.label) renderGLabelsList(kind); // revert the visible edit
           return;
         }
-        gMutateStatuses((list) => NotesGallery.updateStatus(list, s.id, { label: v }));
+        gMutateDefs(kind, (list) => NotesGallery.updateStatus(list, s.id, { label: v }));
       });
       label.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); label.blur(); }
@@ -3428,128 +3545,141 @@
         // Alt+Arrow reorders (touch/keyboard path, like grid cards)
         if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
           e.preventDefault();
-          gMoveStatus(s.id, e.key === 'ArrowUp' ? -1 : 1);
+          gMoveDef(kind, s.id, e.key === 'ArrowUp' ? -1 : 1);
         }
       });
-      const count = items.filter((c) => c.statusId === s.id).length;
+      const count = items.filter((c) => c[cfg.field] === s.id).length;
       row.append(grip, sw, label,
         el('span', 'g-status-count', count ? `${count} card${count === 1 ? '' : 's'}` : 'unused'));
       const del = el('button', 'icon-btn g-status-del');
       del.type = 'button';
       del.innerHTML = ICONS.x(13);
-      del.title = 'Delete status';
-      del.setAttribute('aria-label', `Delete status ${s.label}`);
+      del.title = `Delete ${cfg.word}`;
+      del.setAttribute('aria-label', `Delete ${cfg.word} ${s.label}`);
       del.addEventListener('click', async () => {
         if (count) {
           const ok = await confirmModal({
             title: `Delete “${s.label}”?`,
-            text: `${count} card${count === 1 ? '' : 's'} will lose this status.`,
+            text: `${count} card${count === 1 ? '' : 's'} will lose this ${cfg.word}.`,
             confirmText: 'Delete',
           });
           if (!ok) return;
         }
-        gMutateStatuses((list) => NotesGallery.removeStatus(list, s.id),
+        gMutateDefs(kind, (list) => NotesGallery.removeStatus(list, s.id),
           { detach: s.id, relist: true });
       });
       row.append(del);
       entry.append(row, palette);
-      ui.gStatusesList.append(entry);
+      listEl.append(entry);
     }
   }
 
-  /** Move one status delta positions (clamped); used by Alt+Arrow keys. */
-  function gMoveStatus(id, delta) {
-    const statuses = gStatuses();
-    const from = statuses.findIndex((s) => s.id === id);
+  /** Move one label definition delta positions (clamped); Alt+Arrow keys. */
+  function gMoveDef(kind, id, delta) {
+    const cfg = G_LABELS[kind];
+    const defs = cfg.defs();
+    const from = defs.findIndex((s) => s.id === id);
     if (from < 0 || !delta) return;
-    const to = Math.max(0, Math.min(from + delta, statuses.length - 1));
+    const to = Math.max(0, Math.min(from + delta, defs.length - 1));
     if (to === from) return;
-    gMutateStatuses((list) => NotesGallery.reorder(list, id, to), { relist: true });
-    gAnnounce(`“${statuses[from].label}” moved to position ${to + 1} of ${statuses.length}`);
+    gMutateDefs(kind, (list) => NotesGallery.reorder(list, id, to), { relist: true });
+    gAnnounce(`“${defs[from].label}” moved to position ${to + 1} of ${defs.length}`);
   }
 
-  /* Drag-and-drop reorder of status rows: the dragged row lands before the
-     row under the cursor's upper half, or after its lower half. */
-  let gStatusDragId = null;
-  ui.gStatusesList.addEventListener('dragstart', (e) => {
-    const entry = e.target.closest('.g-status-entry');
-    if (!entry) return;
-    gStatusDragId = entry.dataset.id;
-    entry.classList.add('dragging');
-    if (e.dataTransfer) {
-      e.dataTransfer.effectAllowed = 'move';
-      try { e.dataTransfer.setData('text/plain', gStatusDragId); } catch { /* IE quirk */ }
-    }
-  });
-  ui.gStatusesList.addEventListener('dragend', (e) => {
-    // a native drag swallows the grip's mouseup, so disarm here as well
-    const dragged = e.target.closest && e.target.closest('.g-status-entry');
-    if (dragged) dragged.draggable = false;
-    gStatusDragId = null;
-    ui.gStatusesList.querySelectorAll('.g-status-entry.dragging, .g-status-entry.drop-before, .g-status-entry.drop-after')
-      .forEach((n) => { n.classList.remove('dragging', 'drop-before', 'drop-after'); n.draggable = false; });
-  });
-  ui.gStatusesList.addEventListener('dragover', (e) => {
-    if (!gStatusDragId) return;
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-    ui.gStatusesList.querySelectorAll('.g-status-entry.drop-before, .g-status-entry.drop-after')
-      .forEach((n) => n.classList.remove('drop-before', 'drop-after'));
-    const hovered = e.target.closest('.g-status-entry');
-    if (hovered && hovered.dataset.id !== gStatusDragId) {
-      const r = hovered.getBoundingClientRect();
-      const before = e.clientY < r.top + r.height / 2;
-      hovered.classList.add(before ? 'drop-before' : 'drop-after');
-      hovered.dataset.dropSide = before ? 'before' : 'after';
-    }
-  });
-  ui.gStatusesList.addEventListener('drop', (e) => {
-    if (!gStatusDragId) return;
-    e.preventDefault();
-    const list = gStatuses();
-    const fromIdx = list.findIndex((s) => s.id === gStatusDragId);
-    if (fromIdx >= 0) {
-      const marked = ui.gStatusesList.querySelector('.g-status-entry.drop-before, .g-status-entry.drop-after');
-      let toIndex = list.length - 1;
-      if (marked) {
-        const targetIdx = list.findIndex((s) => s.id === marked.dataset.id);
-        if (targetIdx >= 0) {
-          toIndex = targetIdx + (marked.dataset.dropSide === 'before' ? 0 : 1);
-          // reorder() removes first: a downward target needs the -1 care
-          if (fromIdx < toIndex) toIndex -= 1;
-        }
+  /* Drag-and-drop reorder of label rows: the dragged row lands before the
+     row under the cursor's upper half, or after its lower half. Wired once
+     per manage list. */
+  function wireLabelDrag(kind) {
+    const listEl = G_LABELS[kind].listEl;
+    let dragId = null;
+    listEl.addEventListener('dragstart', (e) => {
+      const entry = e.target.closest('.g-status-entry');
+      if (!entry) return;
+      dragId = entry.dataset.id;
+      entry.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', dragId); } catch { /* IE quirk */ }
       }
-      gMutateStatuses((l) => NotesGallery.reorder(l, gStatusDragId, toIndex), { relist: true });
-      gAnnounce(`“${list[fromIdx].label}” moved to position ${Math.max(0, toIndex) + 1} of ${list.length}`);
-    }
-    gStatusDragId = null;
-    ui.gStatusesList.querySelectorAll('.g-status-entry.dragging, .g-status-entry.drop-before, .g-status-entry.drop-after')
-      .forEach((n) => n.classList.remove('dragging', 'drop-before', 'drop-after'));
-  });
-
-  function gAddStatus() {
-    const label = ui.gStatusAddInput.value.replace(/\s+/g, ' ').trim();
-    if (!label) return;
-    const statuses = gStatuses();
-    if (statuses.length >= NotesGallery.MAX_STATUSES) {
-      toast(`At most ${NotesGallery.MAX_STATUSES} statuses per gallery`);
-      return;
-    }
-    if (statuses.some((s) => s.label.toLowerCase() === label.toLowerCase())) {
-      toast('That status already exists');
-      return;
-    }
-    gMutateStatuses((list) => [...list, NotesGallery.newStatus({ label }, list)], { relist: true });
-    ui.gStatusAddInput.value = '';
-    ui.gStatusAddInput.focus();
+    });
+    listEl.addEventListener('dragend', (e) => {
+      // a native drag swallows the grip's mouseup, so disarm here as well
+      const dragged = e.target.closest && e.target.closest('.g-status-entry');
+      if (dragged) dragged.draggable = false;
+      dragId = null;
+      listEl.querySelectorAll('.g-status-entry.dragging, .g-status-entry.drop-before, .g-status-entry.drop-after')
+        .forEach((n) => { n.classList.remove('dragging', 'drop-before', 'drop-after'); n.draggable = false; });
+    });
+    listEl.addEventListener('dragover', (e) => {
+      if (!dragId) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      listEl.querySelectorAll('.g-status-entry.drop-before, .g-status-entry.drop-after')
+        .forEach((n) => n.classList.remove('drop-before', 'drop-after'));
+      const hovered = e.target.closest('.g-status-entry');
+      if (hovered && hovered.dataset.id !== dragId) {
+        const r = hovered.getBoundingClientRect();
+        const before = e.clientY < r.top + r.height / 2;
+        hovered.classList.add(before ? 'drop-before' : 'drop-after');
+        hovered.dataset.dropSide = before ? 'before' : 'after';
+      }
+    });
+    listEl.addEventListener('drop', (e) => {
+      if (!dragId) return;
+      e.preventDefault();
+      const list = G_LABELS[kind].defs();
+      const fromIdx = list.findIndex((s) => s.id === dragId);
+      if (fromIdx >= 0) {
+        const marked = listEl.querySelector('.g-status-entry.drop-before, .g-status-entry.drop-after');
+        let toIndex = list.length - 1;
+        if (marked) {
+          const targetIdx = list.findIndex((s) => s.id === marked.dataset.id);
+          if (targetIdx >= 0) {
+            toIndex = targetIdx + (marked.dataset.dropSide === 'before' ? 0 : 1);
+            // reorder() removes first: a downward target needs the -1 care
+            if (fromIdx < toIndex) toIndex -= 1;
+          }
+        }
+        gMutateDefs(kind, (l) => NotesGallery.reorder(l, dragId, toIndex), { relist: true });
+        gAnnounce(`“${list[fromIdx].label}” moved to position ${Math.max(0, toIndex) + 1} of ${list.length}`);
+      }
+      dragId = null;
+      listEl.querySelectorAll('.g-status-entry.dragging, .g-status-entry.drop-before, .g-status-entry.drop-after')
+        .forEach((n) => n.classList.remove('dragging', 'drop-before', 'drop-after'));
+    });
+  }
+  for (const kind of Object.keys(G_LABELS)) {
+    G_LABELS[kind].listEl && wireLabelDrag(kind);
   }
 
-  ui.gStatusesBtn.addEventListener('click', openGStatuses);
-  ui.gStatusesClose.addEventListener('click', closeGStatuses);
-  ui.gStatusAddBtn.addEventListener('click', gAddStatus);
-  ui.gStatusAddInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); gAddStatus(); }
-  });
+  function gAddDef(kind) {
+    const cfg = G_LABELS[kind];
+    const addInput = cfg.addInput;
+    const label = addInput.value.replace(/\s+/g, ' ').trim();
+    if (!label) return;
+    const defs = cfg.defs();
+    if (defs.length >= cfg.max()) {
+      toast(`At most ${cfg.max()} ${cfg.word}s per gallery`);
+      return;
+    }
+    if (defs.some((s) => s.label.toLowerCase() === label.toLowerCase())) {
+      toast(`That ${cfg.word} already exists`);
+      return;
+    }
+    gMutateDefs(kind, (list) => [...list, NotesGallery.newStatus({ label }, list)], { relist: true });
+    addInput.value = '';
+    addInput.focus();
+  }
+
+  for (const kind of Object.keys(G_LABELS)) {
+    const cfg = G_LABELS[kind];
+    cfg.btn.addEventListener('click', () => openGLabels(kind));
+    cfg.closeBtn.addEventListener('click', () => closeGLabels(kind));
+    cfg.addBtn.addEventListener('click', () => gAddDef(kind));
+    cfg.addInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); gAddDef(kind); }
+    });
+  }
 
   /* The detail progress editor: the card's palette colour drives the bar;
      an assigned status overrides it (it drives the card's colour too). The
@@ -3756,7 +3886,9 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (!ui.gStatusesModal.classList.contains('hidden')) { closeGStatuses(); return; }
+    for (const kind of Object.keys(G_LABELS)) {
+      if (!G_LABELS[kind].modal.classList.contains('hidden')) { closeGLabels(kind); return; }
+    }
     if (!state.gDetailId || state.gDetailId === 'new') return;
     if (!ui.gallery || ui.gallery.classList.contains('hidden')) return;
     gCloseDetail();
@@ -3768,6 +3900,8 @@
     state.gDraftTags = [];
     state.gDraftProgress = null;
     state.gDraftStatusId = null;
+    state.gDraftPriorityId = null;
+    state.gDraftDepartmentId = null;
     renderGallery();
   });
 
@@ -3812,17 +3946,24 @@
     }
     if (!title) title = NotesGallery.fallbackTitle(content);
     const pendingColor = ui.gColors.dataset.pending || NotesGallery.PALETTE[Math.floor(Math.random() * 12)];
-    // a draft status deleted from the manage modal mid-creation clears quietly
+    // a draft label deleted from a manage modal mid-creation clears quietly
     const draftStatusId = NotesGallery.statusOf(gStatuses(), state.gDraftStatusId)
       ? state.gDraftStatusId : null;
+    const draftPriorityId = NotesGallery.statusOf(gPriorities(), state.gDraftPriorityId)
+      ? state.gDraftPriorityId : null;
+    const draftDepartmentId = NotesGallery.statusOf(gDepartments(), state.gDraftDepartmentId)
+      ? state.gDraftDepartmentId : null;
     const card = NotesGallery.newCard({
       title, content, tags, color: pendingColor,
       progress: state.gDraftProgress, statusId: draftStatusId,
+      priorityId: draftPriorityId, departmentId: draftDepartmentId,
     });
     delete ui.gColors.dataset.pending;
     state.gDraftTags = [];
     state.gDraftProgress = null;
     state.gDraftStatusId = null;
+    state.gDraftPriorityId = null;
+    state.gDraftDepartmentId = null;
     gMutate((items) => [...items, card]);
     state.gDetailId = null;
     renderGallery();
@@ -3912,7 +4053,7 @@
       const fromIdx = items.findIndex((c) => c.id === gDragId);
       if (fromIdx >= 0 && fromIdx < toIndex) toIndex -= 1;
     }
-    note.gallery = { statuses: gStatuses(note), items: NotesGallery.reorder(items, gDragId, toIndex) };
+    note.gallery = { ...note.gallery, items: NotesGallery.reorder(items, gDragId, toIndex) };
     renderGallery();
     scheduleSave();
     const card = gFind(gDragId);
