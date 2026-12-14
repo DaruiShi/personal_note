@@ -306,7 +306,10 @@ function historyEntry(note, kind, state = null) {
   }
   if (s.kind === gallery.GALLERY_KIND) {
     e.noteKind = gallery.GALLERY_KIND;
-    e.gallery = { items: Array.isArray(s.gallery && s.gallery.items) ? s.gallery.items : [] };
+    e.gallery = {
+      items: Array.isArray(s.gallery && s.gallery.items) ? s.gallery.items : [],
+      statuses: Array.isArray(s.gallery && s.gallery.statuses) ? s.gallery.statuses : [],
+    };
   }
   if (Array.isArray(s.aliases) && s.aliases.length) {
     e.aliases = alias.normalizeAliases(s.aliases);
@@ -1003,7 +1006,7 @@ async function handleApi(req, res, pathname) {
         return sendJson(res, 400, { error: norm.message, code: norm.code, ...(norm.index != null ? { index: norm.index } : {}) });
       }
       note.kind = gallery.GALLERY_KIND;
-      note.gallery = { items: norm.items };
+      note.gallery = { items: norm.items, statuses: norm.statuses };
       note.content = norm.markdown;
     }
     db.notes.push(note);
@@ -1053,7 +1056,12 @@ async function handleApi(req, res, pathname) {
       const target = noteStruct || STRUCTURED_KINDS[body.kind] || null;
       let norm = null; // { items, markdown } when this write carries structured data
       if (target && body[target.field] != null) {
-        norm = target.normalize(body[target.field]);
+        // A gallery write without `statuses` (the Android app) keeps the
+        // note's existing definitions; an explicit list replaces them and
+        // `statuses: []` clears. Cards keep only statusIds that resolve.
+        const prevStatuses = target.field === gallery.GALLERY_KIND && noteStruct &&
+          Array.isArray(note.gallery && note.gallery.statuses) ? note.gallery.statuses : null;
+        norm = target.normalize(body[target.field], { prevStatuses });
         if (!norm.ok) {
           return sendJson(res, 400, { error: norm.message, code: norm.code, ...(norm.index != null ? { index: norm.index } : {}) });
         }
@@ -1084,7 +1092,9 @@ async function handleApi(req, res, pathname) {
         // The mirror is always derived server-side; any client-supplied
         // content for a structured note is ignored.
         note.kind = target.kind;
-        note[target.field] = { items: norm.items };
+        note[target.field] = norm.statuses
+          ? { items: norm.items, statuses: norm.statuses }
+          : { items: norm.items };
         note.content = norm.markdown;
         for (const k of Object.keys(STRUCTURED_KINDS)) {
           if (k !== target.kind) delete note[STRUCTURED_KINDS[k].field];
@@ -1373,7 +1383,10 @@ async function handleApi(req, res, pathname) {
     } else if (revision.noteKind === gallery.GALLERY_KIND && revision.gallery) {
       const norm = gallery.normalizeGallery(revision.gallery);
       note.kind = gallery.GALLERY_KIND;
-      note.gallery = { items: norm.ok ? norm.items : [] };
+      note.gallery = {
+        items: norm.ok ? norm.items : [],
+        statuses: norm.ok ? norm.statuses : [],
+      };
       note.content = norm.ok ? norm.markdown : '';
     } else {
       delete note.kind;

@@ -31,6 +31,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Style
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import site.funshare.notes.AppViewModel
 import site.funshare.notes.GalleryCard
+import site.funshare.notes.GalleryStatus
 import site.funshare.notes.NotesGallery
 
 /** Card colours per palette key: (light bg, fg, dark bg, fg) pairs chosen
@@ -102,6 +107,13 @@ private fun gPair(key: String): Pair<Color, Color> {
 fun GalleryEditor(vm: AppViewModel, modifier: Modifier = Modifier) {
     val cards = vm.editGallery
     var openId by remember(vm.editingKey) { mutableStateOf<String?>(null) } // null = grid, "new" = creating
+    var manageStatuses by remember(vm.editingKey) { mutableStateOf(false) }
+
+    // the status manager replaces the grid entirely
+    if (manageStatuses) {
+        StatusManagerPage(vm = vm, onClose = { manageStatuses = false })
+        return
+    }
 
     if (openId == null) {
         Column(modifier.fillMaxSize()) {
@@ -116,6 +128,11 @@ fun GalleryEditor(vm: AppViewModel, modifier: Modifier = Modifier) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Spacer(Modifier.size(4.dp))
                     Text("New card")
+                }
+                TextButton(onClick = { manageStatuses = true }) {
+                    Icon(Icons.Filled.Style, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(4.dp))
+                    Text("Statuses")
                 }
                 val sum = NotesGallery.summary(cards)
                 Text(
@@ -159,14 +176,20 @@ fun GalleryEditor(vm: AppViewModel, modifier: Modifier = Modifier) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GalleryCardView(card: GalleryCard, vm: AppViewModel, onClick: () -> Unit) {
-    val (bg, fg) = gPair(card.color)
+    // an assigned status owns the card's colour; the card colour shows
+    // only while no status is set (web parity)
+    val status = NotesGallery.statusOf(vm.editGalleryStatuses, card.statusId)
+    val (bg, fg) = gPair(status?.color ?: card.color)
     Surface(
         color = bg,
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier
             .heightIn(min = 120.dp)
             .combinedClickable(onClick = onClick)
-            .semantics { contentDescription = "Card ${card.title}" },
+            .semantics {
+                contentDescription = "Card ${card.title}" +
+                    (status?.let { " (${it.label})" } ?: "")
+            },
     ) {
         Column(Modifier.padding(12.dp)) {
             Text(
@@ -184,7 +207,7 @@ private fun GalleryCardView(card: GalleryCard, vm: AppViewModel, onClick: () -> 
                 maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
             )
-            // the card's own palette colour drives the bar (web .g-progress)
+            // the palette colour above drives the bar (web .g-progress)
             if (card.progress != null) {
                 Spacer(Modifier.height(6.dp))
                 ProgressBarRow(
@@ -196,9 +219,26 @@ private fun GalleryCardView(card: GalleryCard, vm: AppViewModel, onClick: () -> 
                     labelColor = fg.copy(alpha = 0.85f),
                 )
             }
-            if (card.tags.isNotEmpty()) {
+            if (status != null || card.tags.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    status?.let { st ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .size(8.dp)
+                                    .background(fg, CircleShape),
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                st.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     card.tags.forEach { tag ->
                         Text(
                             tag,
@@ -232,6 +272,7 @@ private fun GalleryCardDetail(
     }
     var tagInput by remember { mutableStateOf("") }
     var progressText by remember(card?.id ?: "new") { mutableStateOf(card?.progress?.toString() ?: "") }
+    var draftStatusId by remember(card?.id ?: "new") { mutableStateOf(card?.statusId) }
     var busy by remember { mutableStateOf(false) }
     var deleteConfirm by remember { mutableStateOf(false) }
 
@@ -375,9 +416,48 @@ private fun GalleryCardDetail(
             }
         }
 
+        /* status picker — hidden until the gallery defines a status (web parity) */
+        if (vm.editGalleryStatuses.isNotEmpty()) {
+            val activeStatus = if (creating) draftStatusId else card?.statusId
+            Text(
+                "Status",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 14.dp, bottom = 6.dp),
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                StatusPickerChip(
+                    label = "None",
+                    color = null,
+                    active = activeStatus == null,
+                    onClick = {
+                        draftStatusId = null
+                        pushIfEditing("statusId", null)
+                    },
+                )
+                vm.editGalleryStatuses.forEach { s ->
+                    StatusPickerChip(
+                        label = s.label,
+                        color = s.color,
+                        active = s.id == activeStatus,
+                        onClick = {
+                            val next = if (s.id == activeStatus) null else s.id
+                            draftStatusId = next
+                            pushIfEditing("statusId", next)
+                        },
+                    )
+                }
+            }
+        }
+
         /* colour swatches */
         Text(
-            "Colour",
+            if (creating) "Colour"
+            else if (card?.statusId != null) "Colour (shown while no status)"
+            else "Colour",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 14.dp, bottom = 6.dp),
@@ -448,7 +528,7 @@ private fun GalleryCardDetail(
                                 tags = finalTags,
                                 color = color,
                                 progress = parseProgressInput(progressText),
-                            ),
+                            ).copy(statusId = draftStatusId),
                         )
                         busy = false
                         onDone()
@@ -497,3 +577,239 @@ private fun GalleryCardDetail(
         )
     }
 }
+
+/* ------------------------------------------------------------- statuses */
+
+/** One assignable chip in the card detail: a dot in the status's palette
+ *  colour plus its label; "None" renders without a dot. */
+@Composable
+private fun StatusPickerChip(label: String, color: String?, active: Boolean, onClick: () -> Unit) {
+    val (bg, _) = color?.let { gPair(it) } ?: (MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant)
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        ) {
+            if (color != null) {
+                Box(
+                    Modifier
+                        .size(9.dp)
+                        .background(bg, CircleShape),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * The status manager, as a full page in place of the grid: define, rename,
+ * recolour and delete statuses. Deleting detaches the status from all its
+ * cards. Renames/recolors apply on Save.
+ */
+@Composable
+private fun StatusManagerPage(vm: AppViewModel, onClose: () -> Unit) {
+    val statuses = vm.editGalleryStatuses
+    var editId by remember { mutableStateOf<String?>(null) }
+    var editLabel by remember { mutableStateOf("") }
+    var editColor by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+
+    androidx.activity.compose.BackHandler(onBack = onClose)
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to gallery")
+            }
+            Text(
+                "Statuses",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onClose) { Text("Close") }
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+        ) {
+            if (statuses.isEmpty()) {
+                Text(
+                    "No statuses yet — define the stages your cards move through. " +
+                        "A card with a status shows in that status's colour.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp),
+                )
+            }
+            statuses.forEachIndexed { index, s ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                ) {
+                    val (bg, fg) = gPair(s.color)
+                    Box(
+                        Modifier
+                            .size(22.dp)
+                            .background(bg, CircleShape)
+                            .border(1.dp, fg.copy(alpha = 0.4f), CircleShape),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        s.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    IconButton(
+                        onClick = { vm.sMove(s.id, -1) },
+                        enabled = index > 0,
+                    ) {
+                        Icon(
+                            Icons.Filled.KeyboardArrowUp,
+                            contentDescription = "Move status up",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = { vm.sMove(s.id, 1) },
+                        enabled = index < statuses.size - 1,
+                    ) {
+                        Icon(
+                            Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "Move status down",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = {
+                        if (editId == s.id) {
+                            editId = null
+                        } else {
+                            editId = s.id
+                            editLabel = s.label
+                            editColor = s.color
+                        }
+                    }) {
+                        Icon(Icons.Filled.Edit, contentDescription = "Edit status", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = {
+                        vm.sDelete(s.id)
+                        if (editId == s.id) editId = null
+                    }) {
+                        Icon(Icons.Filled.Delete, contentDescription = "Delete status", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+                if (editId == s.id) {
+                    Column(
+                        Modifier.padding(start = 32.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = editLabel,
+                            onValueChange = { editLabel = it },
+                            label = { Text("Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        ) {
+                            NotesGallery.PALETTE.forEach { key ->
+                                StatusSwatch(key = key, active = key == editColor) { editColor = key }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = {
+                                vm.sUpdate(s.id, editLabel, editColor)
+                                editId = null
+                            }) { Text("Save") }
+                            TextButton(onClick = { editId = null }) { Text("Cancel") }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = { Text("New status") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.labelMedium,
+                )
+                Spacer(Modifier.width(8.dp))
+                TextButton(
+                    enabled = name.isNotBlank() && statuses.size < NotesGallery.MAX_STATUSES,
+                    onClick = {
+                        if (vm.sAdd(name) != null) name = ""
+                    },
+                ) { Text("Add") }
+            }
+            if (statuses.size >= NotesGallery.MAX_STATUSES) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "A gallery holds at most ${NotesGallery.MAX_STATUSES} statuses.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/** One palette swatch in the status editor. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StatusSwatch(key: String, active: Boolean, onPick: () -> Unit) {
+    val (bg, fg) = gPair(key)
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .background(bg, CircleShape)
+            .then(
+                if (active) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                else Modifier
+            )
+            .combinedClickable(onClick = onPick)
+            .semantics { contentDescription = "Colour $key" },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (active) {
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+

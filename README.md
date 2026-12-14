@@ -65,7 +65,14 @@ browser (desktop or phone), and keep your notes private behind a login.
 - **Gallery notes** — a third note kind: colour-coded cards in a responsive
   grid, each with a title and a text preview. Click a card for its full
   content; drag cards to reorder (or use Alt+Arrow / the move buttons), tag
-  them individually, and recolour them from a 12-colour palette. Adding a
+  them individually, and recolour them from a 12-colour palette. Cards can
+  also track an optional progress percentage (drag the bar, type an exact
+  number, or reach 100% from the detail editor) and a **status**: define
+  your own per gallery via the Statuses button (name it, pick its
+  colour from the palette, reorder by dragging, delete with confirmation),
+  assign from the
+  card's detail view, and the card itself then displays in the status's
+  colour (reverting to its own colour while no status is set). Adding a
   card with an empty title or no tags asks the server to generate them with
   MiniMax (M3.1-Flash); without a key, the title falls back to the first
   words of the content.
@@ -311,7 +318,7 @@ test/                     node:test suite (npm test)
 ## Android app
 
 A native Android client lives in [`android-app/`](android-app/README.md) —
-the signed APK is `android-app/FunshareNotes-v1.29.apk`. It connects to this
+the signed APK is `android-app/FunshareNotes-v1.32.apk`. It connects to this
 server's JSON API with the same accounts and notes as the website, and its
 server address is configurable on the sign-in screen.
 

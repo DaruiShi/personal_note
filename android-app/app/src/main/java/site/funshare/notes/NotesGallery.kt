@@ -118,6 +118,109 @@ object NotesGallery {
     /** Optional 0-100 whole percent, else null — same rule as the server. */
     fun clampProgress(v: Int?): Int? = v?.takeIf { it in 0..100 }
 
+    /* -------------------------------------------------------- statuses */
+
+    /** A gallery defines at most this many statuses (server parity). */
+    const val MAX_STATUSES = 12
+
+    /** Longest allowed status label, in characters (server parity). */
+    const val MAX_STATUS_LEN = 32
+
+    /** Whitespace-collapse, trim and cap a status label (server parity). */
+    fun normalizeStatusLabel(raw: String): String =
+        raw.replace(Regex("\\s+"), " ").trim().take(MAX_STATUS_LEN)
+
+    /**
+     * The palette key used least among `list`, first in palette order on
+     * ties — new statuses (and new cards) spread across the hues.
+     */
+    fun leastUsedColor(list: List<String>): String {
+        val counts = PALETTE.associateWith { 0 }.toMutableMap()
+        for (c in list) if (counts.containsKey(c)) counts[c] = counts[c]!! + 1
+        val min = counts.values.min()
+        return PALETTE.first { counts[it] == min }
+    }
+
+    /**
+     * New status with a temporary id — well-shaped (`[\w:-]`, like the
+     * web client's), so the server keeps it on save. The colour defaults
+     * to the palette key used least among the existing statuses.
+     */
+    fun newStatus(label: String, statuses: List<GalleryStatus>): GalleryStatus {
+        tmpSeq += 1
+        return GalleryStatus(
+            id = "s:$tmpSeq:${UUID.randomUUID()}",
+            label = normalizeStatusLabel(label),
+            color = leastUsedColor(statuses.map { it.color }),
+        )
+    }
+
+    /** The status definition a card's statusId points at, or null. */
+    fun statusOf(statuses: List<GalleryStatus>, statusId: String?): GalleryStatus? =
+        statusId?.let { id -> statuses.firstOrNull { it.id == id } }
+
+    /**
+     * Patch one status; returns a new list. Labels are collapsed/trimmed
+     * (an empty result keeps the old label); colours must be palette keys.
+     */
+    fun updateStatus(
+        statuses: List<GalleryStatus>,
+        id: String,
+        label: String? = null,
+        color: String? = null,
+    ): List<GalleryStatus> =
+        statuses.map { s ->
+            if (s.id != id) s
+            else s.copy(
+                label = label?.let { normalizeStatusLabel(it).ifEmpty { s.label } } ?: s.label,
+                color = color?.takeIf { isPaletteKey(it) } ?: s.color,
+            )
+        }
+
+    /** Drop one status definition; returns a new list. */
+    fun removeStatus(statuses: List<GalleryStatus>, id: String): List<GalleryStatus> =
+        statuses.filterNot { it.id == id }
+
+    /** Move one status to an index (clamped); returns a new list. */
+    fun reorderStatuses(statuses: List<GalleryStatus>, id: String, toIndex: Int): List<GalleryStatus> {
+        val list = statuses.toMutableList()
+        val from = list.indexOfFirst { it.id == id }
+        if (from < 0) return statuses
+        val status = list.removeAt(from)
+        val to = toIndex.coerceIn(0, list.size)
+        list.add(to, status)
+        return list
+    }
+
+    /** Move one status delta positions in the definition order (clamped) —
+     *  the order the card editor's status picker follows. */
+    fun moveStatus(statuses: List<GalleryStatus>, id: String, delta: Int): List<GalleryStatus> {
+        val from = statuses.indexOfFirst { it.id == id }
+        if (from < 0 || delta == 0) return statuses
+        val to = (from + delta).coerceIn(0, statuses.size - 1)
+        if (to == from) return statuses
+        return reorderStatuses(statuses, id, to)
+    }
+
+    /** Clear one status from every card that had it; returns a new list. */
+    fun detachStatus(items: List<GalleryCard>, statusId: String, now: Long = System.currentTimeMillis()): List<GalleryCard> =
+        items.map { c -> if (c.statusId == statusId) c.copy(statusId = null, updatedAt = now) else c }
+
+    /** Assign a status to one card; an unknown statusId clears it. */
+    fun setCardStatus(
+        items: List<GalleryCard>,
+        statuses: List<GalleryStatus>,
+        id: String,
+        statusId: String?,
+        now: Long = System.currentTimeMillis(),
+    ): List<GalleryCard> {
+        val valid = statusOf(statuses, statusId) != null
+        return items.map {
+            if (it.id != id) it
+            else it.copy(statusId = if (valid) statusId else null, updatedAt = now)
+        }
+    }
+
     /** Set one card's progress (null removes the bar); returns a new list. */
     fun setProgress(items: List<GalleryCard>, id: String, progress: Int?, now: Long = System.currentTimeMillis()): List<GalleryCard> =
         items.map {
@@ -134,6 +237,7 @@ object NotesGallery {
                 tags = (patch["tags"] as? List<String>)?.let { t -> normalizeTags(t) } ?: it.tags,
                 color = (patch["color"] as? String)?.takeIf { c -> isPaletteKey(c) } ?: it.color,
                 progress = if (patch.containsKey("progress")) clampProgress(patch["progress"] as? Int) else it.progress,
+                statusId = if (patch.containsKey("statusId")) patch["statusId"] as? String else it.statusId,
                 updatedAt = now,
             )
         }

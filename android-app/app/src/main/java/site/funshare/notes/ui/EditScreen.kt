@@ -137,6 +137,7 @@ internal fun markwon(
                     plugin.removeSchemeHandler("http")
                     plugin.removeSchemeHandler("https")
                     plugin.addSchemeHandler(OkHttpNetworkSchemeHandler.create(client))
+                    plugin.addSchemeHandler(io.noties.markwon.image.data.DataUriSchemeHandler.create())
                     plugin.addSchemeHandler(LatexImageHandler(latexTextSizePx, latexColor))
                 },
             )
@@ -1180,45 +1181,77 @@ fun MarkdownText(
             TextView(ctx).apply {
                 textSize = textSizeSp
                 setLineSpacing(0f, 1.15f)
-                setTextIsSelectable(onTaskClick == null)
-                if (onTaskClick != null) {
-                    // Tap detection at the VIEW level. Markwon's setMarkdown
-                    // installs a LinkMovementMethod and makes this TextView
-                    // clickable, so the interop view itself consumes every
-                    // touch — a Compose pointerInput above the AndroidView
-                    // never sees a tap. The OnTouchListener runs inside the
-                    // view's own dispatch, before that consumption.
-                    val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
-                    var downX = 0f
-                    var downY = 0f
-                    setOnTouchListener { v, e ->
-                        when (e.actionMasked) {
-                            android.view.MotionEvent.ACTION_DOWN -> {
-                                downX = e.x
-                                downY = e.y
-                                false // let the view (and links / scrolling) proceed
-                            }
-                            android.view.MotionEvent.ACTION_UP -> {
-                                val isTap =
-                                    kotlin.math.abs(e.x - downX) <= slop &&
-                                        kotlin.math.abs(e.y - downY) <= slop
-                                downX = 0f
-                                downY = 0f
-                                val click = taskClick
-                                val index = if (isTap && click != null)
-                                    TaskTap.taskIndexAt(v as TextView, e.x, e.y)
-                                else
-                                    -1
-                                if (index >= 0 && click != null) {
-                                    v.performClick()
-                                    click(index)
-                                    true // consumed: this was a checkbox tap
-                                } else {
-                                    false // links and everything else keep working
-                                }
-                            }
-                            else -> false
+                // Text selection (and copy) is always available in preview.
+                // Markwon skips its LinkMovementMethod when text is
+                // selectable, so checkbox, link and figure touches are all
+                // handled by the OnTouchListener below, inside the view's
+                // own dispatch and before its selection machinery.
+                setTextIsSelectable(true)
+                val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+                val longPress = android.view.ViewConfiguration.getLongPressTimeout()
+                var downX = 0f
+                var downY = 0f
+                var downAt = 0L
+                setOnTouchListener { v, e ->
+                    when (e.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN -> {
+                            downX = e.x
+                            downY = e.y
+                            downAt = e.eventTime
+                            false // let the view (selection, scrolling) proceed
                         }
+                        android.view.MotionEvent.ACTION_UP -> {
+                            val stayed =
+                                kotlin.math.abs(e.x - downX) <= slop &&
+                                    kotlin.math.abs(e.y - downY) <= slop
+                            val held = e.eventTime - downAt >= longPress
+                            val tv = v as TextView
+                            when {
+                                // quick tap: a task checkbox, else a link
+                                stayed && !held -> {
+                                    val click = taskClick
+                                    val index = if (click != null)
+                                        TaskTap.taskIndexAt(tv, e.x, e.y)
+                                    else
+                                        -1
+                                    if (index >= 0 && click != null) {
+                                        // we swallow the UP: cancel the view's
+                                        // gesture so its pending long-press
+                                        // cannot start a selection a beat later
+                                        cancelViewTouch(v, e)
+                                        v.performClick()
+                                        click(index)
+                                        true
+                                    } else {
+                                        if (linkTap(tv, e.x, e.y)) {
+                                            cancelViewTouch(v, e)
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                }
+                                // long-press on a figure copies it to the clipboard
+                                stayed && held -> {
+                                    val drawable = PreviewCopy.imageAt(tv, downX, downY)
+                                    if (drawable != null) {
+                                        cancelViewTouch(v, e)
+                                        v.performLongClick()
+                                        val ok = PreviewCopy.copyImage(v.context, drawable)
+                                        android.widget.Toast.makeText(
+                                            v.context,
+                                            if (ok) "Image copied" else "Couldn't copy this image",
+                                            android.widget.Toast.LENGTH_SHORT,
+                                        ).show()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                else -> false
+                            }
+                        }
+                        else -> false
                     }
                 }
             }
@@ -1237,6 +1270,42 @@ fun MarkdownText(
             mw.setMarkdown(tv, markdown)
         },
     )
+}
+
+/**
+ * Deliver a synthetic ACTION_CANCEL so the TextView tears down whatever
+ * its DOWN started (press state, pending long-press). The touch listener
+ * swallows some UPs — checkbox, link and figure presses — and without
+ * this the view's long-press would fire half a second later and pop a
+ * text selection over the control that was just tapped.
+ */
+private fun cancelViewTouch(v: android.view.View, e: android.view.MotionEvent) {
+    val cancel = android.view.MotionEvent.obtain(
+        e.downTime, e.eventTime, android.view.MotionEvent.ACTION_CANCEL, e.x, e.y, 0,
+    )
+    try {
+        v.onTouchEvent(cancel)
+    } finally {
+        cancel.recycle()
+    }
+}
+
+/**
+ * Follow the markdown link at (x, y): with selectable preview text the
+ * TextView runs ArrowKeyMovementMethod, so LinkSpans are dispatched here
+ * instead of by a movement method (Markwon only installs one while text
+ * is not selectable). Clicking the span goes through the app's link
+ * resolver — share links, wikilinks and uploads all keep working.
+ */
+private fun linkTap(tv: TextView, x: Float, y: Float): Boolean {
+    val layout = tv.layout ?: return false
+    val text = tv.text as? android.text.Spannable ?: return false
+    val offset = layout.getOffsetForHorizontal(layout.getLineForVertical(y.toInt()), x)
+    val span = text.getSpans(offset, offset, android.text.style.ClickableSpan::class.java)
+        .firstOrNull { offset >= text.getSpanStart(it) && offset < text.getSpanEnd(it) }
+        ?: return false
+    span.onClick(tv)
+    return true
 }
 
 /** Fallback without image support (not used by the editor today). */

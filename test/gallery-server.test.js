@@ -434,3 +434,190 @@ test('lib/gallery unit: clampProgress accepts whole 0-100 only', () => {
   assert.equal(gl.clampProgress(null), null);
   assert.equal(gl.clampProgress(undefined), null);
 });
+
+/* ------------------------------------------------------------- statuses */
+
+test('statuses: defined on the note, assigned to cards, mirrored', async () => {
+  const server = await startServer();
+  try {
+    const cookie = await register(server.base, 'gstat');
+    const { data: { note } } = await req(server.base, cookie, 'POST', '/api/notes', {
+      title: 'board', kind: 'gallery',
+      gallery: {
+        statuses: [
+          { id: 's-todo', label: '  To  do ', color: 'slate' },   // label collapses/trim, id kept
+          { id: 's-doing', label: 'Doing', color: 'not-a-colour' }, // junk colour -> least-used
+          { label: 'Done' },                                        // missing id -> generated
+          { label: 'to DO' },                                       // duplicate label dropped
+          'junk', { noLabel: true },                                // skipped silently
+        ],
+        items: [
+          card('First body.', { title: 'A', statusId: 's-doing' }),
+          card('Second body.', { title: 'B', statusId: 's-unknown' }), // dangling -> null
+          card('Third body.', { title: 'C' }),
+        ],
+      },
+      tags: [], pinned: false,
+    });
+    assert.equal(note.gallery.statuses.length, 3);
+    assert.deepEqual(note.gallery.statuses[0], { id: 's-todo', label: 'To do', color: 'slate' });
+    assert.equal(note.gallery.statuses[1].label, 'Doing');
+    assert.ok(gl.PALETTE.includes(note.gallery.statuses[1].color));
+    assert.match(note.gallery.statuses[2].id, /^[\w:-]+$/); // generated, well-shaped
+    assert.deepEqual(note.gallery.items.map((c) => c.statusId), ['s-doing', null, null]);
+    // the mirror is the exact contract — Status line only on assigned cards
+    assert.ok(note.content.includes('## A\n\nFirst body.\n\nStatus: Doing'), note.content);
+    assert.ok(note.content.includes('## B\n\nSecond body.\n'));
+    assert.ok(!note.content.includes('Status: To do'));
+
+    // rename + reassign through a PUT that carries statuses explicitly
+    const put = await req(server.base, cookie, 'PUT', `/api/notes/${note.id}`, {
+      title: 'board', kind: 'gallery', rev: note.rev,
+      gallery: {
+        statuses: note.gallery.statuses.map((s) => s.id === 's-doing' ? { ...s, label: 'In progress' } : s),
+        items: [
+          { ...note.gallery.items[0], statusId: 's-todo' },
+          note.gallery.items[1],
+          note.gallery.items[2],
+        ],
+      },
+      tags: [], pinned: false,
+    });
+    assert.equal(put.status, 200);
+    assert.equal(put.data.note.gallery.statuses[1].label, 'In progress');
+    assert.equal(put.data.note.gallery.items[0].statusId, 's-todo');
+    assert.ok(put.data.note.content.includes('Status: To do'));
+    assert.ok(!put.data.note.content.includes('Status: Doing'));
+  } finally {
+    await server.stop();
+  }
+});
+
+test('statuses: a gallery write without statuses keeps the definitions (legacy client)', async () => {
+  const server = await startServer();
+  try {
+    const cookie = await register(server.base, 'gkeep');
+    const { data: { note } } = await req(server.base, cookie, 'POST', '/api/notes', {
+      title: 'keep', kind: 'gallery',
+      gallery: {
+        statuses: [{ id: 's-1', label: 'Reading', color: 'sky' }],
+        items: [card('body', { title: 'K', statusId: 's-1' })],
+      },
+      tags: [], pinned: false,
+    });
+    // exactly what an older client sends: items only, no statuses field
+    const put = await req(server.base, cookie, 'PUT', `/api/notes/${note.id}`, {
+      title: 'keep', kind: 'gallery', rev: note.rev,
+      gallery: { items: [{ ...note.gallery.items[0], statusId: 's-1' }] },
+      tags: [], pinned: false,
+    });
+    assert.equal(put.status, 200);
+    assert.deepEqual(put.data.note.gallery.statuses, [{ id: 's-1', label: 'Reading', color: 'sky' }]);
+    assert.equal(put.data.note.gallery.items[0].statusId, 's-1');
+    assert.ok(put.data.note.content.includes('Status: Reading'));
+    // an EXPLICIT empty list clears definitions and unassigns cards
+    const clear = await req(server.base, cookie, 'PUT', `/api/notes/${note.id}`, {
+      title: 'keep', kind: 'gallery', rev: put.data.note.rev,
+      gallery: { statuses: [], items: put.data.note.gallery.items },
+      tags: [], pinned: false,
+    });
+    assert.equal(clear.status, 200);
+    assert.deepEqual(clear.data.note.gallery.statuses, []);
+    assert.equal(clear.data.note.gallery.items[0].statusId, null);
+    assert.ok(!clear.data.note.content.includes('Status:'));
+  } finally {
+    await server.stop();
+  }
+});
+
+test('statuses: history snapshots and restore bring definitions back', async () => {
+  const server = await startServer();
+  try {
+    const cookie = await register(server.base, 'gshist');
+    const { data: { note } } = await req(server.base, cookie, 'POST', '/api/notes', {
+      title: 'hs', kind: 'gallery',
+      gallery: {
+        statuses: [{ id: 's-1', label: 'New', color: 'lime' }],
+        items: [card('one', { title: 'A', statusId: 's-1' })],
+      },
+      tags: [], pinned: false,
+    });
+    const second = await req(server.base, cookie, 'PUT', `/api/notes/${note.id}`, {
+      title: 'hs', kind: 'gallery', rev: note.rev,
+      gallery: { statuses: [], items: [card('one', { title: 'A' }), card('two', { title: 'B' })] },
+      tags: [], pinned: false,
+    });
+    assert.equal(second.status, 200);
+    // revision `note.rev` snapshots the state BEFORE the clear
+    const h = await req(server.base, cookie, 'GET', `/api/notes/${note.id}/history/${note.rev}`);
+    assert.deepEqual(h.data.revision.gallery.statuses, [{ id: 's-1', label: 'New', color: 'lime' }]);
+    const restore = await req(server.base, cookie, 'POST',
+      `/api/notes/${note.id}/history/${note.rev}/restore`, { rev: second.data.note.rev });
+    assert.equal(restore.status, 200);
+    assert.deepEqual(restore.data.note.gallery.statuses, [{ id: 's-1', label: 'New', color: 'lime' }]);
+    assert.equal(restore.data.note.gallery.items[0].statusId, 's-1');
+    assert.equal(restore.data.note.content, '## A\n\none\n\nStatus: New');
+  } finally {
+    await server.stop();
+  }
+});
+
+test('lib/gallery unit: normalizeStatuses caps, dedupes, regenerates junk ids', () => {
+  let calls = 0;
+  const rand = (n) => calls++ % Math.max(n, 1);
+  const r = gl.normalizeStatuses([
+    { id: 'keep-me', label: ' One ', color: 'rose' },
+    { label: 'one' },                       // duplicate label (case-insensitive)
+    { label: 'Two' },                       // colour assigned from rand
+    { id: 'bad id!', label: 'Three' },      // junk id regenerated
+    null, 42, { label: '' }, { label: '   ' },
+  ], { rand });
+  assert.equal(r.length, 3);
+  assert.deepEqual(r.map((s) => s.label), ['One', 'Two', 'Three']);
+  assert.equal(r[0].id, 'keep-me');
+  assert.equal(r[0].color, 'rose');
+  assert.ok(gl.PALETTE.includes(r[1].color));
+  assert.notEqual(r[2].id, 'bad id!');
+  assert.match(r[2].id, /^[\w:-]+$/);
+  // cap at MAX_STATUSES
+  const many = gl.normalizeStatuses(Array.from({ length: 20 }, (_, i) => ({ label: `S${i}` })));
+  assert.equal(many.length, gl.MAX_STATUSES);
+  // deep-clean of label whitespace
+  assert.deepEqual(gl.normalizeStatuses([{ label: 'a\n\n  b' }])[0].label, 'a b');
+});
+
+test('statuses: definition order survives saves and reordering', async () => {
+  const server = await startServer();
+  try {
+    const cookie = await register(server.base, 'gsorder');
+    const { data: { note } } = await req(server.base, cookie, 'POST', '/api/notes', {
+      title: 'order', kind: 'gallery',
+      gallery: {
+        statuses: [
+          { id: 's-a', label: 'A', color: 'teal' },
+          { id: 's-b', label: 'B', color: 'rose' },
+          { id: 's-c', label: 'C', color: 'amber' },
+        ],
+        items: [card('body', { title: 'K', statusId: 's-c' })],
+      },
+      tags: [], pinned: false,
+    });
+    assert.deepEqual(note.gallery.statuses.map((s) => s.id), ['s-a', 's-b', 's-c']);
+    // reverse the order; card assignments are unaffected
+    const put = await req(server.base, cookie, 'PUT', `/api/notes/${note.id}`, {
+      title: 'order', kind: 'gallery', rev: note.rev,
+      gallery: {
+        statuses: [...note.gallery.statuses].reverse(),
+        items: note.gallery.items,
+      },
+      tags: [], pinned: false,
+    });
+    assert.equal(put.status, 200);
+    assert.deepEqual(put.data.note.gallery.statuses.map((s) => s.id), ['s-c', 's-b', 's-a']);
+    assert.equal(put.data.note.gallery.items[0].statusId, 's-c');
+    const after = await req(server.base, cookie, 'GET', `/api/notes/${note.id}`);
+    assert.deepEqual(after.data.note.gallery.statuses.map((s) => s.label), ['C', 'B', 'A']);
+  } finally {
+    await server.stop();
+  }
+});

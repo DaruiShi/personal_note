@@ -68,6 +68,38 @@ data class TimelineItem(
 }
 
 /**
+ * One user-defined card status of a gallery note: a label and the palette
+ * key that colours every card assigned this status. Defined per gallery
+ * (max 12), referenced from cards by id.
+ */
+data class GalleryStatus(
+    val id: String,
+    val label: String,
+    val color: String,
+) {
+    companion object {
+        fun fromJson(o: JSONObject): GalleryStatus = GalleryStatus(
+            id = o.optString("id"),
+            label = o.optString("label"),
+            color = o.optString("color").ifEmpty { "slate" },
+        )
+
+        fun listFromJson(o: JSONObject?): List<GalleryStatus> {
+            val a = o?.optJSONArray("statuses") ?: return emptyList()
+            return List(a.length()) { fromJson(a.optJSONObject(it) ?: return emptyList()) }
+        }
+
+        fun listToJson(items: List<GalleryStatus>): JSONArray {
+            val a = JSONArray()
+            items.forEach {
+                a.put(JSONObject().put("id", it.id).put("label", it.label).put("color", it.color))
+            }
+            return a
+        }
+    }
+}
+
+/**
  * One gallery card: a title, plain-text content, per-card tags, and a
  * palette colour key (never a raw hex — both themes stay readable).
  * Array position is the display order.
@@ -82,6 +114,10 @@ data class GalleryCard(
     val progress: Int? = null,
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
+    /** The assigned status definition's id; null = unassigned. Must name
+     *  a defined status to survive a server save. Kept last so positional
+     *  constructions pre-dating statuses keep their meaning. */
+    val statusId: String? = null,
 ) {
     companion object {
         fun fromJson(o: JSONObject): GalleryCard = GalleryCard(
@@ -94,6 +130,7 @@ data class GalleryCard(
             },
             color = o.optString("color").ifEmpty { "slate" },
             progress = o.optInt("progress", -1).takeIf { it in 0..100 },
+            statusId = if (o.isNull("statusId")) null else o.optString("statusId").ifEmpty { null },
             createdAt = o.optLong("createdAt"),
             updatedAt = o.optLong("updatedAt"),
         )
@@ -103,7 +140,10 @@ data class GalleryCard(
             return List(a.length()) { fromJson(a.optJSONObject(it) ?: return emptyList()) }
         }
 
-        fun listToJson(items: List<GalleryCard>): JSONObject {
+        /** The gallery payload: `{ items, statuses }` — the web client's
+         *  shape; an explicit statuses list replaces the note's definitions
+         *  on the server, so callers always send what they hold. */
+        fun listToJson(items: List<GalleryCard>, statuses: List<GalleryStatus> = emptyList()): JSONObject {
             val a = JSONArray()
             items.forEach {
                 a.put(
@@ -111,10 +151,11 @@ data class GalleryCard(
                         .put("tags", JSONArray(it.tags))
                         .put("color", it.color)
                         .put("progress", it.progress ?: JSONObject.NULL)
+                        .put("statusId", it.statusId ?: JSONObject.NULL)
                         .put("createdAt", it.createdAt).put("updatedAt", it.updatedAt),
                 )
             }
-            return JSONObject().put("items", a)
+            return JSONObject().put("items", a).put("statuses", GalleryStatus.listToJson(statuses))
         }
     }
 }
@@ -139,6 +180,8 @@ data class Note(
     val timeline: List<TimelineItem>? = null,
     /** Cards, present only on kind == "gallery". Content is the derived mirror. */
     val gallery: List<GalleryCard>? = null,
+    /** Status definitions, present only on kind == "gallery". */
+    val galleryStatuses: List<GalleryStatus>? = null,
     /** Previous titles (server-managed rename aliases); citations written
      *  before a rename keep resolving through them. Never client-writable. */
     val aliases: List<String>? = null,
@@ -160,7 +203,12 @@ data class Note(
             .put("rev", rev)
         if (kind != null) o.put("kind", kind)
         if (kind == "timeline") o.put("timeline", TimelineItem.listToJson(timeline ?: emptyList()))
-        if (kind == "gallery") o.put("gallery", GalleryCard.listToJson(gallery ?: emptyList()))
+        if (kind == "gallery") {
+            o.put(
+                "gallery",
+                GalleryCard.listToJson(gallery ?: emptyList(), galleryStatuses ?: emptyList()),
+            )
+        }
         if (!aliases.isNullOrEmpty()) o.put("aliases", JSONArray(aliases))
         return o
     }
@@ -185,6 +233,7 @@ data class Note(
                 kind = kind,
                 timeline = if (kind == "timeline") TimelineItem.listFromJson(o.optJSONObject("timeline")) else null,
                 gallery = if (kind == "gallery") GalleryCard.listFromJson(o.optJSONObject("gallery")) else null,
+                galleryStatuses = if (kind == "gallery") GalleryStatus.listFromJson(o.optJSONObject("gallery")) else null,
                 aliases = run {
                     val a = o.optJSONArray("aliases") ?: return@run null
                     List(a.length()) { a.optString(it) }.filter { it.isNotEmpty() }.ifEmpty { null }

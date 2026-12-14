@@ -178,3 +178,93 @@ test('newCard keeps a valid progress and drops junk', () => {
   assert.equal(G.newCard({ content: 'x', progress: 'half' }).progress, null);
   assert.equal(G.newCard({ content: 'x' }).progress, null);
 });
+
+/* ------------------------------------------------------------- statuses */
+
+test('parity: nextColor + normalizeStatuses agree with the server copies', () => {
+  // nextColor is fully determined by rand — compare on a colour soup; each
+  // side gets its own identically-seeded rand
+  const mkRand = (seed) => {
+    let i = 0;
+    return (n) => seed[i++ % seed.length] % Math.max(n, 1);
+  };
+  for (const seed of [[0, 0], [1, 2], [3, 1], [7, 5]]) {
+    const list = [
+      { color: 'amber' }, { color: 'teal' }, { color: 'amber' }, {}, { color: 'nope' },
+    ];
+    assert.equal(G.nextColor(list.slice(), mkRand(seed)), serverGallery.nextColor(list.slice(), mkRand(seed)));
+  }
+  // normalizeStatuses: labels/dedupe/order/kept ids are deterministic; only
+  // regenerated ids and rand colours differ, so compare those fields only
+  const sample = [
+    { id: 's-1', label: '  In   progress ', color: 'sky' },
+    { label: 'in PROGRESS' },              // dup dropped
+    { id: 'bad id', label: 'Done' },       // junk id regenerated both sides
+    { label: '' }, null, { label: 'Todo', color: 'slate' },
+  ];
+  const a = G.normalizeStatuses(sample, { rand: () => 0 });
+  const b = serverGallery.normalizeStatuses(sample, { rand: () => 0 });
+  assert.deepEqual(a.map((s) => [s.label, s.color, s.id === 's-1']), b.map((s) => [s.label, s.color, s.id === 's-1']));
+  assert.deepEqual(a.map((s) => s.label), ['In progress', 'Done', 'Todo']);
+  assert.equal(a[0].id, 's-1');
+  assert.equal(a[0].color, 'sky');
+  assert.notEqual(a[1].id, 'bad id');
+});
+
+test('newStatus / updateStatus / removeStatus / statusOf', () => {
+  const existing = [G.newStatus({ label: 'A', color: 'amber' })];
+  const s = G.newStatus({ label: '  B  x  ' }, existing);
+  assert.equal(s.label, 'B x');
+  assert.ok(G.isPaletteKey(s.color));
+  assert.notEqual(s.color, 'amber'); // least-used among the rest, randomly picked
+  assert.match(s.id, /^s:/);
+  // explicit colour wins
+  const teal = G.newStatus({ label: 'T', color: 'teal' }, existing);
+  assert.equal(teal.color, 'teal');
+  // rename trims and caps; empty keeps the old label
+  let list = G.updateStatus(existing, existing[0].id, { label: '  Renamed  ' });
+  assert.equal(list[0].label, 'Renamed');
+  list = G.updateStatus(list, list[0].id, { label: '   ' });
+  assert.equal(list[0].label, 'Renamed');
+  // junk colour ignored
+  list = G.updateStatus(list, list[0].id, { color: 'nope' });
+  assert.equal(list[0].color, 'amber');
+  // immutable
+  assert.equal(existing[0].label, 'A');
+  // removeStatus + statusOf
+  list = G.removeStatus(list, list[0].id);
+  assert.deepEqual(list, []);
+  assert.equal(G.statusOf(existing, existing[0].id), existing[0]);
+  assert.equal(G.statusOf([], 'x'), null);
+});
+
+test('setCardStatus validates against the list; detachStatus clears matching cards', () => {
+  const st = [{ id: 's-1', label: 'A', color: 'teal' }, { id: 's-2', label: 'B', color: 'rose' }];
+  const cards = [G.newCard({ content: 'x', id: 'c1' }), G.newCard({ content: 'y', id: 'c2' })];
+  let items = G.setCardStatus(cards, st, 'c1', 's-2');
+  assert.equal(items[0].statusId, 's-2');
+  assert.equal(items[1].statusId, null);
+  assert.equal(cards[0].statusId, null); // original untouched
+  // unknown status id clears
+  items = G.setCardStatus(items, st, 'c1', 's-nope');
+  assert.equal(items[0].statusId, null);
+  // null clears
+  items = G.setCardStatus(items, st, 'c1', 's-1');
+  items = G.setCardStatus(items, st, 'c1', null);
+  assert.equal(items[0].statusId, null);
+  // detach wipes only the matching status, bumping updatedAt
+  const both = [
+    { ...G.newCard({ content: 'x', id: 'c1' }), statusId: 's-1' },
+    { ...G.newCard({ content: 'y', id: 'c2' }), statusId: 's-2' },
+  ];
+  const detached = G.detachStatus(both, 's-1');
+  assert.equal(detached[0].statusId, null);
+  assert.equal(detached[1].statusId, 's-2');
+  assert.equal(both[0].statusId, 's-1');
+});
+
+test('newCard keeps a statusId string, nulls junk', () => {
+  assert.equal(G.newCard({ content: 'x', statusId: 's-1' }).statusId, 's-1');
+  assert.equal(G.newCard({ content: 'x', statusId: 7 }).statusId, null);
+  assert.equal(G.newCard({ content: 'x' }).statusId, null);
+});

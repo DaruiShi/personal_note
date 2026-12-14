@@ -489,8 +489,10 @@
     tlVisited: [],     // dates the user has stepped/jumped to (kept as pages)
     tlPending: [],     // parsed candidates awaiting confirmation in the modal
     gDetailId: null,   // open gallery card ('new' = creating, null = grid)
+    gDetailRendered: null, // the gDetailId currently on screen (draft re-renders keep typed text)
     gDraftTags: [],    // tags typed while creating (no card exists yet)
     gDraftProgress: null, // progress chosen while creating, null = none
+    gDraftStatusId: null, // status chosen while creating, null = none
     gBusy: false,      // an Add with AI suggestion is in flight
     citeSel: 0,        // highlighted row in the autocomplete / picker
     citeQuery: '',     // the current [[ query being typed
@@ -542,6 +544,10 @@
     gProgressEdit: $('g-progress-edit'), gProgressTrack: $('g-progress-track'),
     gProgressFill: $('g-progress-fill'), gProgressInput: $('g-progress-input'),
     gProgressClear: $('g-progress-clear'),
+    gStatusEdit: $('g-status-edit'), gStatusPicker: $('g-status-picker'),
+    gStatusesBtn: $('g-statuses-btn'), gStatusesModal: $('g-statuses-modal'),
+    gStatusesList: $('g-statuses-list'), gStatusAddInput: $('g-status-add-input'),
+    gStatusAddBtn: $('g-status-add-btn'), gStatusesClose: $('g-statuses-close'),
     gColors: $('g-colors'), gMoveLeft: $('g-move-left'), gMoveRight: $('g-move-right'),
     gAdd: $('g-add'), gLive: $('g-live'),
     citeSuggest: $('cite-suggest'), citeModal: $('cite-modal'),
@@ -1296,7 +1302,17 @@
           // A structured note's content is the derived mirror — never
           // client-supplied.
           ...(struct
-            ? { kind: note.kind, [struct.field]: { items: note[struct.field] && note[struct.field].items || [] } }
+            ? {
+                kind: note.kind,
+                [struct.field]: {
+                  items: note[struct.field] && note[struct.field].items || [],
+                  // statuses are part of a gallery's payload; the server
+                  // keeps the stored list when a client omits the field
+                  ...(note.kind === 'gallery'
+                    ? { statuses: (note.gallery && note.gallery.statuses) || [] }
+                    : {}),
+                },
+              }
             : { content: note.content }),
         },
       });
@@ -3115,6 +3131,7 @@
   /* ================================ gallery notes */
 
   const gItems = (note) => ((note || current()).gallery && (note || current()).gallery.items) || [];
+  const gStatuses = (note) => ((note || current()).gallery && (note || current()).gallery.statuses) || [];
 
   function gAnnounce(msg) {
     if (ui.gLive) ui.gLive.textContent = msg;
@@ -3136,26 +3153,30 @@
     ui.gDetail.classList.add('hidden');
     ui.gGrid.classList.remove('hidden');
     ui.gHint.classList.remove('hidden');
+    state.gDetailRendered = null;
     ui.gGrid.innerHTML = '';
     if (!items.length) {
       const empty = el('div', 'g-empty', 'No cards yet — press “New card” to add one.');
       ui.gGrid.append(empty);
       return;
     }
-    for (const c of items) ui.gGrid.append(gCardEl(c, items));
+    for (const c of items) ui.gGrid.append(gCardEl(c, gStatuses()));
   }
 
-  function gCardEl(c, items) {
+  function gCardEl(c, statuses) {
+    const st = NotesGallery.statusOf(statuses, c.statusId);
     const card = el('button', 'g-card');
     card.type = 'button';
     card.dataset.id = c.id;
-    card.dataset.color = c.color;
+    // an assigned status owns the card's colour; the card colour shows only
+    // while no status is set
+    card.dataset.color = st ? st.color : c.color;
     card.setAttribute('role', 'listitem');
-    card.setAttribute('aria-label', `${c.title || 'Untitled card'}`);
+    card.setAttribute('aria-label', `${c.title || 'Untitled card'}${st ? ` (${st.label})` : ''}`);
     card.append(el('div', 'g-card-title', c.title || 'Untitled card'));
     card.append(el('div', 'g-card-preview', NotesGallery.previewText(c.content)));
     if (c.progress != null) {
-      // the card's own palette colour drives the bar (track + fill + %)
+      // the palette colour above drives the bar (track + fill + %)
       const bar = el('div', 'g-progress');
       bar.dataset.id = c.id;
       const track = el('div', 'g-progress-track');
@@ -3166,11 +3187,20 @@
       bar.append(track, el('span', 'g-progress-pct', c.progress + '%'));
       card.append(bar);
     }
-    if (c.tags.length) {
-      const tags = el('div', 'g-card-tags');
-      for (const t of c.tags.slice(0, 3)) tags.append(el('span', 'g-chip', t));
-      if (c.tags.length > 3) tags.append(el('span', 'g-chip more', `+${c.tags.length - 3}`));
-      card.append(tags);
+    if (st || c.tags.length) {
+      const bottom = el('div', 'g-card-tags');
+      if (st) {
+        // a dot in the status's palette colour, then its label
+        const chip = el('span', 'g-chip g-status-chip');
+        chip.title = `Status: ${st.label}`;
+        const dot = el('span', 'g-status-dot');
+        dot.dataset.color = st.color;
+        chip.append(dot, el('span', 'g-status-chip-label', st.label));
+        bottom.append(chip);
+      }
+      for (const t of c.tags.slice(0, 3)) bottom.append(el('span', 'g-chip', t));
+      if (c.tags.length > 3) bottom.append(el('span', 'g-chip more', `+${c.tags.length - 3}`));
+      card.append(bottom);
     }
     // a grip enables HTML5 drag (same pattern as folder reordering)
     const grip = el('span', 'g-grip');
@@ -3203,8 +3233,25 @@
   function gMutate(fn) {
     const note = current();
     if (!note || note.kind !== 'gallery') return;
-    note.gallery = { items: fn(gItems(note)) };
+    note.gallery = { statuses: gStatuses(note), items: fn(gItems(note)) };
     renderGallery();
+    scheduleSave();
+    updateWordCount();
+  }
+
+  /**
+   * Mutate the gallery's status definitions (optionally detaching a deleted
+   * status from its cards), re-render, save. opts.relist refreshes the
+   * manage-modal list — renames skip it so the edited input keeps focus.
+   */
+  function gMutateStatuses(fn, opts = {}) {
+    const note = current();
+    if (!note || note.kind !== 'gallery') return;
+    let items = gItems(note);
+    if (opts.detach != null) items = NotesGallery.detachStatus(items, opts.detach);
+    note.gallery = { items, statuses: fn(gStatuses(note)) };
+    renderGallery();
+    if (opts.relist) renderGStatusesList();
     scheduleSave();
     updateWordCount();
   }
@@ -3217,7 +3264,7 @@
     if (!card) return;
     const moved = NotesGallery.moveBy(items, id, delta);
     const idx = moved.findIndex((c) => c.id === id);
-    note.gallery = { items: moved };
+    note.gallery = { statuses: gStatuses(note), items: moved };
     renderGallery();
     scheduleSave();
     gAnnounce(`Moved “${card.title || 'Untitled card'}” to position ${idx + 1} of ${moved.length}`);
@@ -3234,20 +3281,285 @@
     ui.gGrid.classList.add('hidden');
     ui.gHint.classList.add('hidden');
     ui.gDetail.classList.remove('hidden');
-    ui.gTitle.value = card ? card.title : '';
-    ui.gContent.value = card ? card.content : '';
+    // a re-render of an in-progress draft (e.g. a status was added from the
+    // manage modal) must not wipe what the user has already typed
+    const keepText = creating && state.gDetailRendered === 'new';
+    if (!keepText) {
+      ui.gTitle.value = card ? card.title : '';
+      ui.gContent.value = card ? card.content : '';
+    }
+    state.gDetailRendered = state.gDetailId;
     ui.gAdd.textContent = creating ? 'Add' : 'Done';
     renderGalleryTags(card ? card.tags : state.gDraftTags);
     renderGalleryColors(card ? card.color : NotesGallery.PALETTE[Math.floor(Math.random() * 12)]);
+    ui.gColors.title = card && card.statusId ? 'Shown while the card has no status' : '';
     renderGalleryProgress(card);
-    if (creating) ui.gContent.focus();
+    renderGalleryStatusPicker(card);
+    if (creating && !keepText) ui.gContent.focus();
   }
 
+  /* The detail status picker: one chip per defined status plus None; hidden
+     entirely until the gallery defines at least one status (the manage
+     modal in the toolbar creates them). */
+  function renderGalleryStatusPicker(card) {
+    const statuses = gStatuses();
+    const active = card ? card.statusId : state.gDraftStatusId;
+    ui.gStatusEdit.classList.toggle('hidden', statuses.length === 0);
+    ui.gStatusPicker.innerHTML = '';
+    const mkOpt = (label, status, isActive) => {
+      const opt = el('button', 'g-status-opt' + (isActive ? ' active' : ''));
+      opt.type = 'button';
+      opt.setAttribute('aria-pressed', String(isActive));
+      if (status) {
+        const dot = el('span', 'g-status-dot');
+        dot.dataset.color = status.color;
+        opt.append(dot);
+        opt.append(el('span', 'g-status-opt-label', label));
+        opt.title = label;
+      } else {
+        opt.textContent = label;
+      }
+      opt.addEventListener('click', () => gApplyStatus(status ? status.id : null));
+      return opt;
+    };
+    ui.gStatusPicker.append(mkOpt('None', null, !active));
+    for (const s of statuses) ui.gStatusPicker.append(mkOpt(s.label, s, s.id === active));
+  }
+
+  // A status pick lands on the open card, or on the draft while creating.
+  function gApplyStatus(statusId) {
+    const card = gFind(state.gDetailId);
+    if (card) {
+      if (statusId !== card.statusId) {
+        gMutate((items) => NotesGallery.setCardStatus(items, gStatuses(), card.id, statusId));
+        const st = NotesGallery.statusOf(gStatuses(), statusId);
+        gAnnounce(st ? `Status set to ${st.label}` : 'Status cleared');
+      }
+    } else {
+      state.gDraftStatusId = statusId;
+      renderGalleryStatusPicker(null);
+    }
+  }
+
+  /* ---------- manage statuses modal ---------- */
+
+  function openGStatuses() {
+    const note = current();
+    if (!note || note.kind !== 'gallery') return;
+    renderGStatusesList();
+    ui.gStatusAddInput.value = '';
+    ui.gStatusesModal.classList.remove('hidden');
+    ui.gStatusAddInput.focus();
+  }
+
+  function closeGStatuses() {
+    ui.gStatusesModal.classList.add('hidden');
+    renderGallery(); // pickers/chips may have changed behind the modal
+  }
+
+  function renderGStatusesList() {
+    const statuses = gStatuses();
+    const items = gItems();
+    ui.gStatusesList.innerHTML = '';
+    if (!statuses.length) {
+      ui.gStatusesList.append(el('div', 'g-statuses-empty',
+        'No statuses yet — add one below, then assign it from a card\u2019s detail view.'));
+      return;
+    }
+    for (const s of statuses) {
+      const entry = el('div', 'g-status-entry');
+      entry.dataset.id = s.id; // the drag handlers resolve rows by the entry
+      const row = el('div', 'g-status-row');
+      // a grip enables HTML5 drag (same pattern as card/folder reordering)
+      const grip = el('span', 'g-status-grip');
+      grip.innerHTML = ICONS.grip(12);
+      grip.title = 'Drag to reorder';
+      grip.setAttribute('aria-hidden', 'true');
+      grip.addEventListener('mousedown', () => { entry.draggable = true; });
+      grip.addEventListener('mouseup', () => { entry.draggable = false; });
+      const sw = el('button', 'g-status-swatch');
+      sw.type = 'button';
+      sw.dataset.color = s.color;
+      sw.title = 'Change colour';
+      sw.setAttribute('aria-label', `Change colour of ${s.label}`);
+      sw.setAttribute('aria-expanded', 'false');
+      // the colour palette expands under the row; one open at a time
+      const palette = el('div', 'g-status-palette hidden');
+      for (const key of NotesGallery.PALETTE) {
+        const opt = el('button', 'g-status-palette-opt' + (key === s.color ? ' active' : ''));
+        opt.type = 'button';
+        opt.dataset.color = key;
+        opt.title = key;
+        opt.setAttribute('aria-label', `Colour: ${key}`);
+        opt.setAttribute('aria-pressed', String(key === s.color));
+        opt.addEventListener('click', () => {
+          gMutateStatuses((list) => NotesGallery.updateStatus(list, s.id, { color: key }),
+            { relist: true });
+        });
+        palette.append(opt);
+      }
+      sw.addEventListener('click', () => {
+        const willOpen = palette.classList.contains('hidden');
+        ui.gStatusesList.querySelectorAll('.g-status-palette:not(.hidden)')
+          .forEach((p) => p.classList.add('hidden'));
+        ui.gStatusesList.querySelectorAll('.g-status-swatch[aria-expanded="true"]')
+          .forEach((b) => b.setAttribute('aria-expanded', 'false'));
+        palette.classList.toggle('hidden', !willOpen);
+        sw.setAttribute('aria-expanded', String(willOpen));
+      });
+      const label = el('input', 'g-status-label');
+      label.type = 'text';
+      label.value = s.label;
+      label.maxLength = NotesGallery.MAX_STATUS_LEN;
+      label.setAttribute('aria-label', `Rename status ${s.label}`);
+      // commit on blur (covers Enter, Tab, and clicking away; `change` is
+      // unreliable across browsers when blur is programmatic)
+      label.addEventListener('blur', () => {
+        const v = label.value.replace(/\s+/g, ' ').trim().slice(0, NotesGallery.MAX_STATUS_LEN);
+        if (!v || v === s.label) {
+          if (label.value !== s.label) renderGStatusesList(); // revert the visible edit
+          return;
+        }
+        gMutateStatuses((list) => NotesGallery.updateStatus(list, s.id, { label: v }));
+      });
+      label.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); label.blur(); }
+        if (e.key === 'Escape') { label.value = s.label; label.blur(); }
+        // Alt+Arrow reorders (touch/keyboard path, like grid cards)
+        if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+          e.preventDefault();
+          gMoveStatus(s.id, e.key === 'ArrowUp' ? -1 : 1);
+        }
+      });
+      const count = items.filter((c) => c.statusId === s.id).length;
+      row.append(grip, sw, label,
+        el('span', 'g-status-count', count ? `${count} card${count === 1 ? '' : 's'}` : 'unused'));
+      const del = el('button', 'icon-btn g-status-del');
+      del.type = 'button';
+      del.innerHTML = ICONS.x(13);
+      del.title = 'Delete status';
+      del.setAttribute('aria-label', `Delete status ${s.label}`);
+      del.addEventListener('click', async () => {
+        if (count) {
+          const ok = await confirmModal({
+            title: `Delete “${s.label}”?`,
+            text: `${count} card${count === 1 ? '' : 's'} will lose this status.`,
+            confirmText: 'Delete',
+          });
+          if (!ok) return;
+        }
+        gMutateStatuses((list) => NotesGallery.removeStatus(list, s.id),
+          { detach: s.id, relist: true });
+      });
+      row.append(del);
+      entry.append(row, palette);
+      ui.gStatusesList.append(entry);
+    }
+  }
+
+  /** Move one status delta positions (clamped); used by Alt+Arrow keys. */
+  function gMoveStatus(id, delta) {
+    const statuses = gStatuses();
+    const from = statuses.findIndex((s) => s.id === id);
+    if (from < 0 || !delta) return;
+    const to = Math.max(0, Math.min(from + delta, statuses.length - 1));
+    if (to === from) return;
+    gMutateStatuses((list) => NotesGallery.reorder(list, id, to), { relist: true });
+    gAnnounce(`“${statuses[from].label}” moved to position ${to + 1} of ${statuses.length}`);
+  }
+
+  /* Drag-and-drop reorder of status rows: the dragged row lands before the
+     row under the cursor's upper half, or after its lower half. */
+  let gStatusDragId = null;
+  ui.gStatusesList.addEventListener('dragstart', (e) => {
+    const entry = e.target.closest('.g-status-entry');
+    if (!entry) return;
+    gStatusDragId = entry.dataset.id;
+    entry.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', gStatusDragId); } catch { /* IE quirk */ }
+    }
+  });
+  ui.gStatusesList.addEventListener('dragend', (e) => {
+    // a native drag swallows the grip's mouseup, so disarm here as well
+    const dragged = e.target.closest && e.target.closest('.g-status-entry');
+    if (dragged) dragged.draggable = false;
+    gStatusDragId = null;
+    ui.gStatusesList.querySelectorAll('.g-status-entry.dragging, .g-status-entry.drop-before, .g-status-entry.drop-after')
+      .forEach((n) => { n.classList.remove('dragging', 'drop-before', 'drop-after'); n.draggable = false; });
+  });
+  ui.gStatusesList.addEventListener('dragover', (e) => {
+    if (!gStatusDragId) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    ui.gStatusesList.querySelectorAll('.g-status-entry.drop-before, .g-status-entry.drop-after')
+      .forEach((n) => n.classList.remove('drop-before', 'drop-after'));
+    const hovered = e.target.closest('.g-status-entry');
+    if (hovered && hovered.dataset.id !== gStatusDragId) {
+      const r = hovered.getBoundingClientRect();
+      const before = e.clientY < r.top + r.height / 2;
+      hovered.classList.add(before ? 'drop-before' : 'drop-after');
+      hovered.dataset.dropSide = before ? 'before' : 'after';
+    }
+  });
+  ui.gStatusesList.addEventListener('drop', (e) => {
+    if (!gStatusDragId) return;
+    e.preventDefault();
+    const list = gStatuses();
+    const fromIdx = list.findIndex((s) => s.id === gStatusDragId);
+    if (fromIdx >= 0) {
+      const marked = ui.gStatusesList.querySelector('.g-status-entry.drop-before, .g-status-entry.drop-after');
+      let toIndex = list.length - 1;
+      if (marked) {
+        const targetIdx = list.findIndex((s) => s.id === marked.dataset.id);
+        if (targetIdx >= 0) {
+          toIndex = targetIdx + (marked.dataset.dropSide === 'before' ? 0 : 1);
+          // reorder() removes first: a downward target needs the -1 care
+          if (fromIdx < toIndex) toIndex -= 1;
+        }
+      }
+      gMutateStatuses((l) => NotesGallery.reorder(l, gStatusDragId, toIndex), { relist: true });
+      gAnnounce(`“${list[fromIdx].label}” moved to position ${Math.max(0, toIndex) + 1} of ${list.length}`);
+    }
+    gStatusDragId = null;
+    ui.gStatusesList.querySelectorAll('.g-status-entry.dragging, .g-status-entry.drop-before, .g-status-entry.drop-after')
+      .forEach((n) => n.classList.remove('dragging', 'drop-before', 'drop-after'));
+  });
+
+  function gAddStatus() {
+    const label = ui.gStatusAddInput.value.replace(/\s+/g, ' ').trim();
+    if (!label) return;
+    const statuses = gStatuses();
+    if (statuses.length >= NotesGallery.MAX_STATUSES) {
+      toast(`At most ${NotesGallery.MAX_STATUSES} statuses per gallery`);
+      return;
+    }
+    if (statuses.some((s) => s.label.toLowerCase() === label.toLowerCase())) {
+      toast('That status already exists');
+      return;
+    }
+    gMutateStatuses((list) => [...list, NotesGallery.newStatus({ label }, list)], { relist: true });
+    ui.gStatusAddInput.value = '';
+    ui.gStatusAddInput.focus();
+  }
+
+  ui.gStatusesBtn.addEventListener('click', openGStatuses);
+  ui.gStatusesClose.addEventListener('click', closeGStatuses);
+  ui.gStatusAddBtn.addEventListener('click', gAddStatus);
+  ui.gStatusAddInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); gAddStatus(); }
+  });
+
   /* The detail progress editor: the card's palette colour drives the bar;
-     the number input takes exact values (empty = no bar), the × clears. */
+     an assigned status overrides it (it drives the card's colour too). The
+     number input takes exact values (empty = no bar), the × clears. */
   function renderGalleryProgress(card) {
     const prog = card ? card.progress : state.gDraftProgress;
-    const colorKey = card ? card.color : (ui.gColors.dataset.pending || 'slate');
+    const st = NotesGallery.statusOf(gStatuses(), card ? card.statusId : null);
+    const colorKey = st ? st.color
+      : card ? card.color
+      : (ui.gColors.dataset.pending || 'slate');
     ui.gProgressEdit.dataset.color = colorKey;
     ui.gProgressFill.style.width = (prog != null ? prog : 0) + '%';
     ui.gProgressTrack.setAttribute('aria-valuenow', String(prog != null ? prog : 0));
@@ -3283,7 +3595,7 @@
       renderGalleryProgress(null);
     }
   });
-  ui.gProgressInput.addEventListener('change', () => {
+  ui.gProgressInput.addEventListener('blur', () => {
     // re-format what was typed (clamped) without firing another input loop
     const v = readProgressInput(ui.gProgressInput);
     ui.gProgressInput.value = v != null ? v : '';
@@ -3421,6 +3733,7 @@
   ui.gBack.addEventListener('click', gCloseDetail);
   function gCloseDetail() {
     state.gDetailId = null;
+    state.gDetailRendered = null;
     renderGallery();
   }
 
@@ -3442,15 +3755,19 @@
   ui.gMoveRight.addEventListener('click', () => state.gDetailId && gMoveCard(state.gDetailId, 1));
 
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !state.gDetailId || state.gDetailId === 'new') return;
+    if (e.key !== 'Escape') return;
+    if (!ui.gStatusesModal.classList.contains('hidden')) { closeGStatuses(); return; }
+    if (!state.gDetailId || state.gDetailId === 'new') return;
     if (!ui.gallery || ui.gallery.classList.contains('hidden')) return;
     gCloseDetail();
   });
 
   ui.gNew.addEventListener('click', () => {
     state.gDetailId = 'new';
+    state.gDetailRendered = null;
     state.gDraftTags = [];
     state.gDraftProgress = null;
+    state.gDraftStatusId = null;
     renderGallery();
   });
 
@@ -3495,10 +3812,17 @@
     }
     if (!title) title = NotesGallery.fallbackTitle(content);
     const pendingColor = ui.gColors.dataset.pending || NotesGallery.PALETTE[Math.floor(Math.random() * 12)];
-    const card = NotesGallery.newCard({ title, content, tags, color: pendingColor, progress: state.gDraftProgress });
+    // a draft status deleted from the manage modal mid-creation clears quietly
+    const draftStatusId = NotesGallery.statusOf(gStatuses(), state.gDraftStatusId)
+      ? state.gDraftStatusId : null;
+    const card = NotesGallery.newCard({
+      title, content, tags, color: pendingColor,
+      progress: state.gDraftProgress, statusId: draftStatusId,
+    });
     delete ui.gColors.dataset.pending;
     state.gDraftTags = [];
     state.gDraftProgress = null;
+    state.gDraftStatusId = null;
     gMutate((items) => [...items, card]);
     state.gDetailId = null;
     renderGallery();
@@ -3588,7 +3912,7 @@
       const fromIdx = items.findIndex((c) => c.id === gDragId);
       if (fromIdx >= 0 && fromIdx < toIndex) toIndex -= 1;
     }
-    note.gallery = { items: NotesGallery.reorder(items, gDragId, toIndex) };
+    note.gallery = { statuses: gStatuses(note), items: NotesGallery.reorder(items, gDragId, toIndex) };
     renderGallery();
     scheduleSave();
     const card = gFind(gDragId);

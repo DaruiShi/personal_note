@@ -13,8 +13,8 @@ android {
         applicationId = "site.funshare.notes"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "1.29"
+        versionCode = 33
+        versionName = "1.32"
     }
 
     signingConfigs {
@@ -48,6 +48,10 @@ android {
                     "https://maven.aliyun.com/repository/public/",
                 )
                 test.maxHeapSize = "2g"
+                // Compose/Robolectric classes contaminate each other in a
+                // shared JVM (interop-TextView state leaves the main looper
+                // forever-busy for later classes); every class gets a fork.
+                test.forkEvery = 1
             }
         }
     }

@@ -152,6 +152,7 @@
               <button class="btn sm primary" id="g-new" type="button">New card</button>
               <span class="g-count" id="g-count"></span>
               <span class="g-hint" id="g-hint">Drag cards to reorder</span>
+              <button class="btn sm" id="g-statuses-btn" type="button">Statuses</button>
             </div>
             <div class="g-grid" id="g-grid" role="list" aria-label="Gallery cards"></div>
             <div class="g-detail hidden" id="g-detail">
@@ -163,6 +164,10 @@
               <textarea id="g-content" class="g-content-input" placeholder="Card content&hellip;" rows="8"></textarea>
               <div class="g-tags" id="g-tags"></div>
               <input id="g-tag-input" class="g-tag-input" placeholder="Add a tag and press Enter" autocomplete="off">
+              <div class="g-status-edit hidden" id="g-status-edit">
+                <span class="g-status-row-label">Status</span>
+                <div class="g-status-picker" id="g-status-picker" role="group" aria-label="Card status"></div>
+              </div>
               <div class="g-progress-row" id="g-progress-row">
                 <span class="g-progress-label">Progress</span>
                 <div class="g-progress-edit" id="g-progress-edit">
@@ -328,6 +333,22 @@
         <button class="btn" id="tl-parse-close" type="button">Close</button>
         <button class="btn primary" id="tl-parse-run" type="button">Parse</button>
         <button class="btn primary hidden" id="tl-parse-confirm" type="button">Add items</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= gallery statuses modal ======================= -->
+  <div class="modal-backdrop hidden" id="g-statuses-modal">
+    <div class="modal g-statuses-modal" role="dialog" aria-modal="true">
+      <h3>Manage statuses</h3>
+      <p class="g-statuses-hint">Statuses belong to this gallery. Assign one to a card from its detail view; deleting a status clears it from its cards.</p>
+      <div id="g-statuses-list" class="g-statuses-list"></div>
+      <div class="g-statuses-add">
+        <input id="g-status-add-input" placeholder="New status, e.g. To do&hellip;" maxlength="32" autocomplete="off">
+        <button class="btn sm primary" id="g-status-add-btn" type="button">Add</button>
+      </div>
+      <div class="modal-actions">
+        <button class="btn primary" id="g-statuses-close" type="button">Done</button>
       </div>
     </div>
   </div>

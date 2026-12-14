@@ -21,6 +21,55 @@
 
   const isPaletteKey = (k) => PALETTE_SET.has(k);
 
+  const MAX_STATUSES = 12;
+  const MAX_STATUS_LEN = 32;
+  const STATUS_ID_RE = /^[\w:-]+$/;
+
+  /**
+   * The palette key used least among `list` (statuses, cards), with `rand`
+   * breaking ties — byte-compatible with lib/gallery.js (parity test).
+   */
+  function nextColor(list, rand = (n) => Math.floor(Math.random() * n)) {
+    const counts = new Map(PALETTE.map((k) => [k, 0]));
+    for (const it of list || []) {
+      if (counts.has(it.color)) counts.set(it.color, counts.get(it.color) + 1);
+    }
+    let min = Infinity;
+    for (const n of counts.values()) if (n < min) min = n;
+    const least = PALETTE.filter((k) => counts.get(k) === min);
+    return least[rand(least.length)];
+  }
+
+  /**
+   * Normalise a status list — same rules as lib/gallery.js (parity-tested):
+   * skip junk entries and empty labels, collapse whitespace, cap labels,
+   * drop duplicate labels case-insensitively, keep well-shaped unique ids,
+   * regenerate the rest, palette colours or least-used.
+   */
+  function normalizeStatuses(raw, opts = {}) {
+    const rand = opts.rand || ((n) => Math.floor(Math.random() * n));
+    const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.statuses) ? raw.statuses : []);
+    const out = [];
+    const seenIds = new Set();
+    const seenLabels = new Set();
+    for (const s of list) {
+      if (out.length >= MAX_STATUSES) break;
+      if (!s || typeof s !== 'object' || typeof s.label !== 'string') continue;
+      const label = s.label.replace(/\s+/g, ' ').trim().slice(0, MAX_STATUS_LEN);
+      if (!label) continue;
+      const key = label.toLowerCase();
+      if (seenLabels.has(key)) continue;
+      seenLabels.add(key);
+      let id = (typeof s.id === 'string' && s.id.length >= 1 && s.id.length <= 64 &&
+        STATUS_ID_RE.test(s.id) && !seenIds.has(s.id)) ? s.id : null;
+      if (!id) id = 's:' + (++tmpSeq).toString(36) + Math.random().toString(36).slice(2, 8);
+      seenIds.add(id);
+      const color = isPaletteKey(s.color) ? s.color : nextColor(out, rand);
+      out.push({ id, label, color });
+    }
+    return out;
+  }
+
   /**
    * Deterministic title from content — byte-for-byte the same behaviour as
    * lib/gallery.js (parity-tested): first sentence, first maxWords words
@@ -92,7 +141,7 @@
   let tmpSeq = 0;
 
   /** New card with a temporary id (the server assigns a UUID on save). */
-  function newCard({ title = '', content = '', tags = [], color, progress = null, now = Date.now(), id } = {}) {
+  function newCard({ title = '', content = '', tags = [], color, progress = null, statusId = null, now = Date.now(), id } = {}) {
     return {
       id: id || 'g:' + (++tmpSeq).toString(36) + Math.random().toString(36).slice(2, 8),
       title: String(title || '').trim(),
@@ -100,6 +149,7 @@
       tags: normalizeTags(tags),
       color: isPaletteKey(color) ? color : PALETTE[Math.floor(Math.random() * PALETTE.length)],
       progress: clampProgress(progress),
+      statusId: typeof statusId === 'string' ? statusId : null,
       createdAt: now,
       updatedAt: now,
     };
@@ -113,6 +163,61 @@
   /** Set one card's progress (null or 0-100; clamped); returns a new array. */
   function setProgress(items, id, progress) {
     return updateCard(items, id, { progress: clampProgress(progress) });
+  }
+
+  /* ------------------------------------------------------------ statuses */
+
+  /**
+   * New status with a temporary id (well-shaped, so the server keeps it on
+   * save). Label is whitespace-collapsed/trimmed/capped; colour defaults to
+   * the palette key used least among `statuses`.
+   */
+  function newStatus({ label = '', color } = {}, statuses = []) {
+    return {
+      id: 's:' + (++tmpSeq).toString(36) + Math.random().toString(36).slice(2, 8),
+      label: String(label).replace(/\s+/g, ' ').trim().slice(0, MAX_STATUS_LEN),
+      color: isPaletteKey(color) ? color : nextColor(statuses),
+    };
+  }
+
+  /** The status definition a card's statusId points at, or null. */
+  function statusOf(statuses, statusId) {
+    return (statuses || []).find((s) => s.id === statusId) || null;
+  }
+
+  /**
+   * Patch one status; returns a new array. Labels are collapsed/trimmed/
+   * capped (an empty result keeps the old label); colours must be palette
+   * keys.
+   */
+  function updateStatus(statuses, id, patch) {
+    return (statuses || []).map((s) => {
+      if (s.id !== id) return s;
+      const next = { ...s };
+      if (patch.label != null) {
+        const label = String(patch.label).replace(/\s+/g, ' ').trim().slice(0, MAX_STATUS_LEN);
+        if (label) next.label = label;
+      }
+      if ('color' in patch && isPaletteKey(patch.color)) next.color = patch.color;
+      return next;
+    });
+  }
+
+  /** Drop one status; returns a new array (cards keep a dangling statusId
+   *  until detachStatus / the server's normalisation clears it). */
+  function removeStatus(statuses, id) {
+    return (statuses || []).filter((s) => s.id !== id);
+  }
+
+  /** Clear one status from every card that had it; returns a new array. */
+  function detachStatus(items, statusId) {
+    return (items || []).map((c) =>
+      c.statusId === statusId ? { ...c, statusId: null, updatedAt: Date.now() } : c);
+  }
+
+  /** Assign a status to one card; an unknown statusId clears it. New array. */
+  function setCardStatus(items, statuses, id, statusId) {
+    return updateCard(items, id, { statusId: statusOf(statuses, statusId) ? statusId : null });
   }
 
   /** Patch one card (bumping updatedAt); returns a new array. */
@@ -174,7 +279,9 @@
 
   return {
     PALETTE, isPaletteKey, fallbackTitle, previewText, normalizeTags,
+    MAX_STATUSES, MAX_STATUS_LEN, nextColor, normalizeStatuses,
     newCard, updateCard, setProgress, clampProgress, removeCard, reorder, moveBy,
+    newStatus, statusOf, updateStatus, removeStatus, detachStatus, setCardStatus,
     applySuggestion, summary,
   };
 });

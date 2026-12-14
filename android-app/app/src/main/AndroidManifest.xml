@@ -33,5 +33,12 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- Figures copied from the note preview, served to the clipboard. -->
+        <provider
+            android:name=".ClipboardImageProvider"
+            android:authorities="site.funshare.notes.clipimg"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

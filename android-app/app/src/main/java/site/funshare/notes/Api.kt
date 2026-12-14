@@ -266,15 +266,16 @@ class Api(private val store: Store) {
         tags: List<String>,
         pinned: Boolean,
         folderId: String? = null,
+        statuses: List<GalleryStatus> = emptyList(),
     ): Note = parseNote(request("POST", "/api/notes", JSONObject()
         .put("kind", "gallery")
-        .put("gallery", GalleryCard.listToJson(cards))
+        .put("gallery", GalleryCard.listToJson(cards, statuses))
         .put("title", title)
         .put("tags", JSONArray(tags))
         .put("pinned", pinned)
         .put("folderId", folderId ?: JSONObject.NULL)))
 
-    /** Update a gallery note (kind + cards; content is server-derived). */
+    /** Update a gallery note (kind + cards + statuses; content is derived). */
     suspend fun updateGalleryNote(
         id: String,
         title: String,
@@ -283,10 +284,11 @@ class Api(private val store: Store) {
         pinned: Boolean,
         folderId: String? = null,
         rev: Int? = null,
+        statuses: List<GalleryStatus> = emptyList(),
     ): Note {
         val body = JSONObject()
             .put("kind", "gallery")
-            .put("gallery", GalleryCard.listToJson(cards))
+            .put("gallery", GalleryCard.listToJson(cards, statuses))
             .put("title", title)
             .put("tags", JSONArray(tags))
             .put("pinned", pinned)

@@ -107,6 +107,9 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
     /** Gallery cards being edited (only when editIsGallery). */
     var editGallery by mutableStateOf<List<GalleryCard>>(emptyList())
         internal set
+    /** The gallery's user-defined card statuses (only when editIsGallery). */
+    var editGalleryStatuses by mutableStateOf<List<GalleryStatus>>(emptyList())
+        internal set
     var editIsGallery by mutableStateOf(false)
         internal set
     var editStatus by mutableStateOf<EditStatus>(EditStatus.Idle)
@@ -549,7 +552,7 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
             try {
                 val created = when {
                     n.isTimeline -> api.createTimelineNote(n.title, n.timeline ?: emptyList(), n.tags, n.pinned, n.folderId)
-                    n.isGallery -> api.createGalleryNote(n.title, n.gallery ?: emptyList(), n.tags, n.pinned, n.folderId)
+                    n.isGallery -> api.createGalleryNote(n.title, n.gallery ?: emptyList(), n.tags, n.pinned, n.folderId, n.galleryStatuses ?: emptyList())
                     else -> api.createNote(n.title, n.content, n.tags, n.pinned, n.folderId)
                 }
                 notes = notes.map { if (it.id == n.id) created else it }
@@ -627,6 +630,7 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
         editTimeline = note?.timeline ?: emptyList()
         editIsGallery = note?.isGallery == true
         editGallery = note?.gallery ?: emptyList()
+        editGalleryStatuses = note?.galleryStatuses ?: emptyList()
         lastSavedSnapshot = editorSnapshot()
         editStatus = if (note == null) EditStatus.Idle else EditStatus.Saved(note.updatedAt)
         navigate(Screen.Edit)
@@ -731,6 +735,65 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
     /** Drag or exact entry on a card's progress bar (null removes the bar). */
     fun gSetProgress(id: String, progress: Int?) =
         gMutate { NotesGallery.setProgress(it, id, progress) }
+
+    /** Assign a status to one card (null clears); unknown ids clear. */
+    fun gSetStatus(cardId: String, statusId: String?) =
+        gMutate { NotesGallery.setCardStatus(it, editGalleryStatuses, cardId, statusId) }
+
+    private fun sMutate(transform: (List<GalleryStatus>) -> List<GalleryStatus>) {
+        if (!editIsGallery) return
+        editGalleryStatuses = transform(editGalleryStatuses)
+        onEditorChanged()
+    }
+
+    /**
+     * Define a new status (label whitespace-collapsed; duplicates dropped
+     * case-insensitively; at most 12 per gallery). Returns the new status,
+     * or null — with a toast explaining — when the label is empty, a
+     * duplicate, or the cap is reached.
+     */
+    fun sAdd(label: String): GalleryStatus? {
+        val clean = NotesGallery.normalizeStatusLabel(label)
+        if (clean.isEmpty()) {
+            postMessage("Status name is empty")
+            return null
+        }
+        if (editGalleryStatuses.any { it.label.equals(clean, ignoreCase = true) }) {
+            postMessage("Status “$clean” already exists")
+            return null
+        }
+        if (editGalleryStatuses.size >= NotesGallery.MAX_STATUSES) {
+            postMessage("A gallery holds at most ${NotesGallery.MAX_STATUSES} statuses")
+            return null
+        }
+        val status = NotesGallery.newStatus(clean, editGalleryStatuses)
+        sMutate { it + status }
+        return status
+    }
+
+    /** Rename a status and/or recolour it (palette keys only). A rename
+     *  colliding with another status's label is rejected — the server's
+     *  normaliser would silently drop the duplicate definition. */
+    fun sUpdate(id: String, label: String? = null, color: String? = null) {
+        if (label != null) {
+            val clean = NotesGallery.normalizeStatusLabel(label)
+            if (clean.isNotEmpty() && editGalleryStatuses.any { it.id != id && it.label.equals(clean, ignoreCase = true) }) {
+                postMessage("Status “$clean” already exists")
+                return
+            }
+        }
+        sMutate { NotesGallery.updateStatus(it, id, label, color) }
+    }
+
+    /** Delete a status definition and clear it from every card that had it. */
+    fun sDelete(id: String) {
+        gMutate { NotesGallery.detachStatus(it, id) }
+        sMutate { NotesGallery.removeStatus(it, id) }
+    }
+
+    /** Move one status delta positions in the definition order (clamped). */
+    fun sMove(id: String, delta: Int) =
+        sMutate { NotesGallery.moveStatus(it, id, delta) }
 
     /**
      * Suggest a title and/or tags for one card's content. Uses the server's
@@ -950,6 +1013,7 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
                         val created = api.createGalleryNote(
                             editTitle, editGallery, editTags, editPinned,
                             folderId = pendingDraftFolderId ?: draft?.folderId,
+                            statuses = editGalleryStatuses,
                         )
                         editingId = created.id
                         pendingDraftFolderId = null
@@ -962,6 +1026,7 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
                             id, editTitle, editGallery, editTags, editPinned,
                             folderId = pendingDraftFolderId ?: current?.folderId,
                             rev = current?.rev?.takeIf { it > 0 },
+                            statuses = editGalleryStatuses,
                         )
                         pendingDraftFolderId = null
                         notes = sortNotes(notes.map { if (it.id == id) updated else it })
@@ -971,6 +1036,7 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
                     // recompute the dirty snapshot so the editor settles.
                     val saved = notes.firstOrNull { it.id == editingId }
                     editGallery = saved?.gallery ?: editGallery
+                    editGalleryStatuses = saved?.galleryStatuses ?: editGalleryStatuses
                     lastSavedSnapshot = editorSnapshot()
                 } else if (editIsTimeline) {
                     if (id == "new" || id.startsWith("local:")) {
@@ -1067,6 +1133,7 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
             },
             timeline = if (editIsTimeline) editTimeline else null,
             gallery = if (editIsGallery) editGallery else null,
+            galleryStatuses = if (editIsGallery) editGalleryStatuses else null,
         )
         editingId = id
         if (originalId == "new" && backStack.lastOrNull() == Screen.Edit) replaceTop(Screen.Edit)
@@ -1105,6 +1172,7 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
             editTimeline = server.timeline ?: emptyList()
             editIsGallery = server.isGallery
             editGallery = server.gallery ?: emptyList()
+            editGalleryStatuses = server.galleryStatuses ?: emptyList()
             lastSavedSnapshot = editorSnapshot()
             editStatus = EditStatus.Saved(server.updatedAt)
         }
@@ -1126,6 +1194,7 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
                         c.noteId, editTitle, editGallery, editTags, editPinned,
                         folderId = pendingDraftFolderId ?: c.server.folderId,
                         rev = c.server.rev,
+                        statuses = editGalleryStatuses,
                     )
                 } else if (editIsTimeline) {
                     api.updateTimelineNote(
@@ -1144,7 +1213,10 @@ class AppViewModel(app: NotesApp) : AndroidViewModel(app) {
                 notes = sortNotes(notes.map { if (it.id == c.noteId) updated else it })
                 updateLinkIndex(updated)
                 if (editIsTimeline) editTimeline = updated.timeline ?: editTimeline
-                if (editIsGallery) editGallery = updated.gallery ?: editGallery
+                if (editIsGallery) {
+                    editGallery = updated.gallery ?: editGallery
+                    editGalleryStatuses = updated.galleryStatuses ?: editGalleryStatuses
+                }
                 lastSavedSnapshot = editorSnapshot()
                 editStatus = EditStatus.Saved(System.currentTimeMillis())
                 store.cachedNotes = notes
